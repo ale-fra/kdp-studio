@@ -1,0 +1,508 @@
+# KDP Image Variant Studio — Product specification
+
+Status: source of truth for the complete product implementation.
+
+This document supersedes the first technical prototype. The current codebase
+contains useful experiments, but it must not constrain the product model. In
+particular, the product must not be organized around a fixed 40-subject run.
+
+## 1. Product objective
+
+KDP Image Variant Studio is a private, single-user production workspace for
+creating and curating the image set of a coloring book.
+
+The publisher starts from a book idea, general art directions and a list of
+subjects. The product prepares prompts, generates image candidates, preserves
+all history, lets the publisher choose exactly one final image per subject,
+and produces versioned exports at any point in the life of the book.
+
+The product is a persistent workspace, not a one-shot generation form and not
+a batch-only tool.
+
+## 2. Primary user and job to be done
+
+Primary user: the publisher/operator who creates coloring books for Amazon KDP.
+
+Core user story:
+
+> As a publisher, I want to turn a book concept and a growing list of subjects
+> into consistent coloring-book images, review the prompts and candidates
+> manually, choose one final image per subject, and export the current book
+> state without losing previous work.
+
+The user may work on the same book:
+
+- in one session;
+- over multiple days;
+- by adding two subjects per day;
+- by generating only a subset of subjects;
+- by exporting partial or complete progress multiple times.
+
+The interface must use book, subject, image, selection and export language.
+Technical concepts such as run, queue, lease, worker and retry remain
+implementation details.
+
+## 3. Non-negotiable product decisions
+
+1. The main entity is a Book.
+2. There is no mandatory subject count.
+3. There is no 40-image preset or 40-subject gate.
+4. A book can contain any number of subjects.
+5. Multiple subject lists/imports can be added to the same book.
+6. Existing subjects, prompts, candidates and exports are never silently
+   replaced or deleted.
+7. A generation after an earlier generation creates new history.
+8. The publisher chooses from 1 to 5 variants per generation.
+9. Each subject has exactly one final image selection.
+10. Other candidates remain available as alternatives/history.
+11. A book can be exported at any time.
+12. An export is a versioned snapshot and never overwrites an earlier export.
+13. Partial exports are allowed and must clearly report incomplete subjects.
+14. A book can be deleted only through a deliberate, confirmed whole-book
+    action. Individual candidates are rejected or unselected rather than
+    silently erased.
+15. The product is independent from YYC Studio. No YYC tables, workflows,
+    Etsy integration, ProductJob or shared application code may be used.
+16. PostgreSQL remains the source of truth for book workflow state and
+    metadata. Heavy files remain in the dedicated project storage.
+17. The OpenAI bridge is server-side and local-only. It is never called by the
+    browser.
+
+## 4. Domain model in user language
+
+### Book
+
+Represents one coloring book, for example “Easy Fall Coloring Book”.
+
+It contains:
+
+- title;
+- optional description/theme;
+- audience;
+- general directions;
+- style rules;
+- output settings;
+- preferred variant count from 1 to 5;
+- subjects;
+- generation history;
+- final selections;
+- export history;
+- created and updated timestamps.
+
+The book remains editable indefinitely.
+
+### Subject
+
+One requested object or scene in the book.
+
+It contains:
+
+- stable identifier;
+- editable order/position;
+- original input text;
+- normalized display name;
+- local constraints;
+- local variant notes;
+- prompt revisions;
+- candidate images;
+- current final selection;
+- status and warnings.
+
+Adding another list must not silently replace existing subjects.
+
+### Prompt revision
+
+The prompt set used to generate one or more candidates.
+
+It contains:
+
+- source subject snapshot;
+- general directions snapshot;
+- canonical prompt;
+- 1–5 variant prompts;
+- preparation method;
+- editor changes;
+- created timestamp.
+
+Previous prompt revisions remain traceable.
+
+### Generation batch
+
+A user-visible history item for a deliberate generation action.
+
+It records:
+
+- which subjects were included;
+- variant count;
+- provider/model/quality settings;
+- start/end state;
+- progress;
+- errors;
+- created timestamp.
+
+A batch can be partial. A subject may participate in more than one batch.
+
+### Candidate
+
+One generated image for one subject and one generation attempt.
+
+It contains:
+
+- source prompt revision;
+- subject;
+- variant number;
+- provider/model;
+- original file;
+- normalized file;
+- status;
+- attempt history;
+- error;
+- created timestamp.
+
+Candidates are immutable history. A new generation creates new candidates.
+
+### Final selection
+
+Exactly one candidate chosen as the final image for a subject.
+
+The selection can change over time, but previous export snapshots must remain
+reproducible.
+
+### Export
+
+A versioned snapshot of the current final selections.
+
+It can be partial or complete and contains:
+
+- selected final images;
+- project/book metadata;
+- prompt metadata;
+- original source data;
+- coverage report;
+- export settings;
+- version and timestamp.
+
+## 5. Complete user flow
+
+### 5.1 Dashboard
+
+The user sees a real workspace dashboard, not a single form:
+
+- books list;
+- search/filter;
+- last activity;
+- total subjects;
+- subjects with final selection;
+- subjects needing attention;
+- latest export;
+- create book action.
+
+Each book can be opened directly at its current working state.
+
+### 5.2 Create a book
+
+The user enters:
+
+- book title;
+- theme/description;
+- general directions;
+- audience and style requirements;
+- default variant count from 1 to 5;
+- output profile.
+
+No subject count is required.
+
+### 5.3 Add subjects
+
+The user can add subjects by:
+
+- uploading CSV;
+- pasting one subject per line;
+- pasting a mega-prompt;
+- adding a later import to an existing book.
+
+Supported CSV fields:
+
+- position;
+- subject;
+- constraints;
+- variant_notes.
+
+The import operation must have an explicit mode:
+
+- Add subjects;
+- Review possible duplicates;
+- Cancel.
+
+It must never silently replace the existing list.
+
+### 5.4 Import preview and confirmation
+
+Before analysis, show:
+
+- source text;
+- detected general directions;
+- parsed subjects;
+- positions;
+- local constraints;
+- local variant notes;
+- duplicate warnings;
+- missing/invalid data;
+- ambiguous lines.
+
+The publisher can edit, reorder, remove from the import preview, or confirm.
+
+Deterministic parsing is used first. An LLM fallback may propose a draft for
+ambiguous input, but it must be visibly marked as an interpretation and
+confirmed by the publisher before it changes the book.
+
+### 5.5 Prompt preparation and review
+
+For each subject show in an efficient table/editor:
+
+- original subject;
+- normalized name;
+- constraints;
+- canonical prompt;
+- variant prompts;
+- warnings;
+- prompt revision.
+
+Actions:
+
+- edit one subject;
+- edit one or more prompts;
+- regenerate prompt proposal;
+- apply general direction changes;
+- approve selected subjects;
+- approve all visible subjects.
+
+No raw browser dialogs or long unstructured stacks of textareas. The UI must
+support scanning many subjects efficiently.
+
+### 5.6 Generation
+
+The publisher chooses:
+
+- all subjects;
+- selected subjects;
+- only subjects without a final image;
+- only subjects needing regeneration;
+- variant count from 1 to 5;
+- generation settings allowed by the product.
+
+The system creates a generation batch. It must provide:
+
+- overall progress;
+- per-subject progress;
+- active/queued/completed/failed counts;
+- pause/resume/cancel;
+- retry of a single candidate;
+- retry of a subject;
+- retry of failed candidates only.
+
+Successful candidates from previous batches are not regenerated unless the
+publisher explicitly requests it.
+
+### 5.7 Candidate review
+
+The primary work surface is a professional review gallery:
+
+- subjects grouped clearly;
+- candidates displayed side by side;
+- image zoom/lightbox;
+- prompt and generation details;
+- filters for incomplete subjects;
+- filters for failed candidates;
+- sort by position, activity or status;
+- Set as final action;
+- Generate more action;
+- visible history of previous generations.
+
+Only one candidate can be final for each subject.
+
+Changing the final image does not delete the previous candidate. It changes
+the current selection while preserving export history.
+
+### 5.8 Book progress
+
+The book overview reports:
+
+- total subjects currently in the book;
+- subjects without candidates;
+- subjects with candidates but no final selection;
+- subjects with a final selection;
+- failed generation work;
+- recently added subjects;
+- latest activity.
+
+Progress is expressed against the current book contents, not against 40.
+
+If the publisher wants an informal goal, it may be stored as an optional
+number for display only. It must never gate generation or export.
+
+### 5.9 Export
+
+The publisher can export whenever useful:
+
+- after two completed subjects;
+- after a partial work session;
+- after the whole book is complete;
+- repeatedly after later changes.
+
+An export includes only subjects with a final selection. Missing subjects are
+reported in the manifest and in the UI.
+
+The export screen must show a preview:
+
+- included subject count;
+- missing subject count;
+- selected image list;
+- output profile;
+- export version;
+- warnings.
+
+The user confirms and creates a new version. Earlier exports remain
+downloadable and reproducible.
+
+## 6. Future composition/export capability
+
+The base final image must remain independent from presentation treatments.
+
+The product should be designed so a future export can produce:
+
+- clean line art;
+- line art with a background;
+- line art with a frame/cornice;
+- a Canva-oriented package if the supported format is verified.
+
+Backgrounds and frames are export/composition layers, not replacements for
+the base candidate. The final selection remains the same underlying image.
+Canva compatibility must be verified when this feature is implemented; it
+must not be assumed without testing.
+
+## 7. User stories
+
+### Books
+
+- As a publisher, I can create a book without knowing its final subject count.
+- I can reopen a book days later and continue from its current state.
+- I can see what needs attention without opening every screen.
+- I can delete an entire book after explicit confirmation.
+
+### Subjects and imports
+
+- I can add three subjects today and twenty more later.
+- I can upload multiple CSV/text lists to the same book.
+- I can review duplicate and ambiguous subjects before accepting them.
+- I can edit order, subject text and local constraints.
+- I can preserve the original source for traceability.
+
+### Prompts
+
+- I can see original input beside the prepared prompt.
+- I can edit any prompt before generation.
+- I can prepare prompts for only selected subjects.
+- I can keep previous prompt revisions.
+- The system does not silently alter my requested subject.
+
+### Generation
+
+- I can generate 1, 2, 3, 4 or 5 variants.
+- I can generate only missing or selected subjects.
+- I can work in multiple generation batches.
+- I can retry failed work without regenerating successful images.
+- I can see clear progress and errors.
+
+### Review
+
+- I can compare candidates for one subject.
+- I can choose exactly one final image per subject.
+- I can change my choice later without deleting history.
+- I can find subjects with no final selection quickly.
+
+### Export
+
+- I can export partial progress.
+- I can export the book again after changes.
+- I can download previous export versions.
+- I can inspect the prompts and source metadata associated with an export.
+
+## 8. Product-quality requirements
+
+The result must feel like a usable production tool:
+
+- persistent sidebar/header navigation;
+- clear information architecture;
+- responsive desktop-first layout;
+- proper empty, loading, success and error states;
+- non-blocking notifications;
+- confirmation dialogs for destructive actions;
+- accessible form labels and keyboard navigation;
+- no raw browser prompts;
+- no placeholder copy or prototype-only controls;
+- no fixed 40/40 language;
+- no single-page form pretending to be a complete application;
+- no silent destructive replacement;
+- all long-running work resumable.
+
+## 9. Technical boundaries
+
+The application remains standalone:
+
+- separate repository and storage;
+- dedicated PostgreSQL schema kdp_image_studio;
+- separate web process and worker;
+- OpenAI OAuth bridge local-only;
+- server-side secrets only;
+- local persistent storage for originals, normalized files and exports;
+- PM2/Caddy deployment on the private PVE environment;
+- no YYC database tables or shared code;
+- no Etsy, ProductJob or Minimax workflow.
+
+The web app is responsible for interaction and state changes. The worker is
+responsible for parsing, prompt preparation, generation, retries,
+normalization and export packaging.
+
+## 10. Implementation rules for the next session
+
+1. Read this document before changing code.
+2. Treat the existing fixed-40 implementation as a prototype to refactor,
+   not as the final product design.
+3. Remove fixed-40 assumptions from domain rules, UI, API and export logic.
+4. Design the database around Book, Subject, PromptRevision,
+   GenerationBatch, Candidate, FinalSelection and Export.
+5. Preserve history instead of overwriting records.
+6. Implement the user journey screen by screen.
+7. Keep user-facing terminology free of worker/run jargon.
+8. Add tests for incremental work across multiple days and multiple imports.
+9. Add tests for partial exports and repeated export versions.
+10. Verify the real OpenAI bridge path separately from test adapters.
+11. Do not introduce Docker or unrelated integrations unless explicitly
+    requested.
+12. Do not modify the YYC Studio repository.
+13. When a decision is genuinely missing, state the assumption and use the
+    smallest reversible choice.
+14. Continue until the product-quality acceptance criteria in this document
+    are implemented and verified.
+
+## 11. Definition of done
+
+The product is complete when a user can:
+
+1. create a book with no fixed subject count;
+2. add 3–4 subjects and work with them immediately;
+3. add more subjects days later without losing previous work;
+4. import multiple lists without silent replacement;
+5. review and edit parsed subjects;
+6. prepare and revise prompts;
+7. generate 1–5 candidates per selected subject;
+8. generate multiple batches while preserving all history;
+9. select exactly one final image per subject;
+10. see clear progress and unresolved work;
+11. export partial progress at any time;
+12. create multiple immutable export versions;
+13. inspect prompt/source metadata in each export;
+14. delete an entire book deliberately;
+15. use a professional multi-screen interface rather than a draft HTML page;
+16. pass lint, typecheck, automated tests and production build checks.

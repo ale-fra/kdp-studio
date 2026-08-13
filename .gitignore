@@ -1,0 +1,14 @@
+node_modules/
+.next/
+out/
+*.log
+.env
+.env.*
+!.env.example
+storage/
+data/
+.local-storage/
+dist/
+coverage/
+prisma/migrations/**/migration_lock.toml
+*.tsbuildinfo

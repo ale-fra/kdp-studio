@@ -1,0 +1,252 @@
+'use client';
+
+import Image from 'next/image';
+import Link from 'next/link';
+import { ChangeEvent, useCallback, useEffect, useMemo, useState } from 'react';
+import { useParams } from 'next/navigation';
+import { AppShell } from '../../components/app-shell';
+
+type Variant = { id: string; variantNumber: number; prompt: string };
+type PromptRevision = { id: string; revisionNumber: number; status: string; canonicalPrompt: string; variantCount: number; variants: Variant[]; preparationMethod: string; createdAt: string };
+type Candidate = { id: string; batchId: string; variantNumber: number; promptUsed: string; status: string; normalizedPath: string | null; imageUrl: string | null; errorMessage: string | null; provider: string | null; model: string | null; createdAt: string; batch: { id: string; name: string; status: string; createdAt: string } };
+type Subject = { id: string; position: number; rawSubject: string; normalizedName: string; constraints: string | null; variantNotes: string | null; status: string; warnings: Array<{ message?: string }> | null; promptError: string | null; currentPromptRevision: PromptRevision | null; promptRevisions: PromptRevision[]; candidates: Candidate[]; finalSelection: { candidateId: string; candidate: Candidate } | null };
+type Batch = { id: string; name: string; status: string; variantCount: number; subjectCount: number; candidateCount: number; completedCount: number; failedCount: number; createdAt: string; startedAt: string | null; completedAt: string | null };
+type BookExport = { id: string; version: number; profile: string; includedCount: number; missingCount: number; bytes: number; createdAt: string };
+type Book = { id: string; title: string; description: string | null; audience: string | null; globalDirections: string; defaultVariantCount: number; outputProfile: string; status: string; lastActivityAt: string; subjects: Subject[]; batches: Batch[]; exports: BookExport[]; progress: { subjectCount: number; selectedCount: number; candidateCount: number; attentionCount: number } };
+type Preview = { format: string; detectedDirections?: string; subjects: Array<{ position?: number; rawSubject: string; constraints?: string; variantNotes?: string }>; warnings: Array<{ code: string; message: string; position?: number }>; errors: Array<{ code: string; message: string; position?: number }>; needsLlmFallback: boolean };
+type LightboxState = { subject: Subject; candidate: Candidate };
+type Tab = 'overview' | 'subjects' | 'prompts' | 'generate' | 'review' | 'exports';
+
+const tabs: Array<{ id: Tab; label: string }> = [
+  { id: 'overview', label: 'Overview' },
+  { id: 'subjects', label: 'Subjects' },
+  { id: 'prompts', label: 'Prompt studio' },
+  { id: 'generate', label: 'Generation' },
+  { id: 'review', label: 'Review gallery' },
+  { id: 'exports', label: 'Exports' },
+];
+
+function statusClass(status: string) {
+  if (['selected', 'completed', 'succeeded', 'ready'].includes(status)) return 'success';
+  if (['needs_attention', 'failed', 'cancelled'].includes(status)) return 'danger';
+  if (['generating', 'running', 'queued', 'prompt_queued', 'prompt_running'].includes(status)) return 'brand';
+  if (['review', 'prompt_ready', 'partial'].includes(status)) return 'warning';
+  return 'neutral';
+}
+
+function statusLabel(status: string) { return status.replaceAll('_', ' '); }
+function dateLabel(value: string) { return new Date(value).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }); }
+
+export default function BookPage() {
+  const params = useParams<{ bookId: string }>();
+  const bookId = params.bookId;
+  const [book, setBook] = useState<Book | null>(null);
+  const [tab, setTab] = useState<Tab>('overview');
+  const [loading, setLoading] = useState(true);
+  const [busy, setBusy] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [actionSubjectIds, setActionSubjectIds] = useState<string[]>([]);
+  const [importOpen, setImportOpen] = useState(false);
+  const [importText, setImportText] = useState('');
+  const [importFormat, setImportFormat] = useState('auto');
+  const [preview, setPreview] = useState<Preview | null>(null);
+  const [promptEditor, setPromptEditor] = useState<Subject | null>(null);
+  const [promptDraft, setPromptDraft] = useState<{ rawSubject: string; constraints: string; variantNotes: string; canonicalPrompt: string; variants: string[] }>({ rawSubject: '', constraints: '', variantNotes: '', canonicalPrompt: '', variants: [] });
+  const [variantCount, setVariantCount] = useState(3);
+  const [reviewFilter, setReviewFilter] = useState('all');
+  const [reviewSort, setReviewSort] = useState('position');
+  const [generationScope, setGenerationScope] = useState<'all' | 'selected' | 'missing' | 'attention'>('all');
+  const [importMode, setImportMode] = useState<'append' | 'review'>('append');
+  const [exportConfirmOpen, setExportConfirmOpen] = useState(false);
+  const [lightbox, setLightbox] = useState<LightboxState | null>(null);
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [deleteOpen, setDeleteOpen] = useState(false);
+  const [settings, setSettings] = useState({ title: '', description: '', audience: '', globalDirections: '', defaultVariantCount: 3 });
+
+  const load = useCallback(async (silent = false) => {
+    if (!silent) setLoading(true);
+    try {
+      const response = await fetch(`/api/books/${bookId}`, { cache: 'no-store' });
+      if (!response.ok) throw new Error('Book not found.');
+      const nextBook = await response.json() as Book;
+      setBook(nextBook);
+      setSettings({ title: nextBook.title, description: nextBook.description || '', audience: nextBook.audience || '', globalDirections: nextBook.globalDirections, defaultVariantCount: nextBook.defaultVariantCount });
+      setVariantCount(nextBook.defaultVariantCount);
+      setError(null);
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : 'Book could not be loaded.');
+    } finally {
+      if (!silent) setLoading(false);
+    }
+  }, [bookId]);
+
+  useEffect(() => { const timer = window.setTimeout(() => void load(), 0); return () => window.clearTimeout(timer); }, [load]);
+
+  const activeWork = Boolean(book?.subjects.some((subject) => ['prompt_queued', 'prompt_running', 'generating'].includes(subject.status)) || book?.batches.some((batch) => ['queued', 'running'].includes(batch.status)));
+  useEffect(() => {
+    if (!activeWork) return;
+    const timer = window.setInterval(() => void load(true), 1800);
+    return () => window.clearInterval(timer);
+  }, [activeWork, load]);
+
+  async function apiAction(label: string, url: string, method = 'POST', body?: unknown) {
+    setBusy(label); setError(null);
+    try {
+      const response = await fetch(url, { method, headers: body ? { 'Content-Type': 'application/json' } : undefined, body: body ? JSON.stringify(body) : undefined });
+      const payload = await response.json().catch(() => ({})) as { error?: string };
+      if (!response.ok) throw new Error(payload.error || 'Action failed.');
+      await load(true);
+      return payload;
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : 'Action failed.');
+      return null;
+    } finally { setBusy(null); }
+  }
+
+  function toggleActionSubject(subjectId: string) {
+    setActionSubjectIds((current) => current.includes(subjectId) ? current.filter((id) => id !== subjectId) : [...current, subjectId]);
+  }
+
+  function selectAllActionSubjects() { setActionSubjectIds(book?.subjects.map((subject) => subject.id) || []); }
+  function clearActionSubjects() { setActionSubjectIds([]); }
+
+  function openImport() { setImportText(''); setPreview(null); setImportMode('append'); setImportOpen(true); }
+  function handleImportFile(event: ChangeEvent<HTMLInputElement>) { const file = event.target.files?.[0]; if (file) { setImportFormat(file.name.toLowerCase().endsWith('.csv') ? 'csv' : 'text'); void file.text().then(setImportText); } }
+
+  async function previewImport() {
+    setBusy('preview-import'); setError(null);
+    try {
+      const response = await fetch(`/api/books/${bookId}/imports/preview`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ sourceText: importText, inputFormat: importFormat }) });
+      const result = await response.json() as Preview & { error?: string };
+      if (!response.ok) throw new Error(result.error || 'Preview failed.');
+      setPreview(result);
+    } catch (cause) { setError(cause instanceof Error ? cause.message : 'Preview failed.'); }
+    finally { setBusy(null); }
+  }
+
+  async function confirmImport() {
+    if (!preview || preview.errors.length || !preview.subjects.length) return;
+    const result = await apiAction('confirm-import', `/api/books/${bookId}/imports`, 'POST', { mode: importMode, sourceText: importText, sourceFormat: preview.format, detectedDirections: preview.detectedDirections, subjects: preview.subjects, warnings: preview.warnings, errors: preview.errors });
+    if (result && importMode === 'append') { setImportOpen(false); setPreview(null); setTab('subjects'); }
+  }
+
+  function editPreview(index: number, key: 'rawSubject' | 'constraints' | 'variantNotes', value: string) {
+    setPreview((current) => current ? { ...current, subjects: current.subjects.map((subject, subjectIndex) => subjectIndex === index ? { ...subject, [key]: value } : subject) } : null);
+  }
+
+  function movePreview(index: number, direction: -1 | 1) {
+    setPreview((current) => {
+      if (!current) return current;
+      const nextIndex = index + direction;
+      if (nextIndex < 0 || nextIndex >= current.subjects.length) return current;
+      const subjects = [...current.subjects];
+      [subjects[index], subjects[nextIndex]] = [subjects[nextIndex], subjects[index]];
+      return { ...current, subjects };
+    });
+  }
+
+  function removePreview(index: number) {
+    setPreview((current) => current ? { ...current, subjects: current.subjects.filter((_, subjectIndex) => subjectIndex !== index) } : null);
+  }
+
+  async function preparePrompts() { await apiAction('prepare-prompts', `/api/books/${bookId}/prompts/prepare`, 'POST', { subjectIds: actionSubjectIds.length ? actionSubjectIds : undefined, variantCount }); }
+  async function approvePrompts() { await apiAction('approve-prompts', `/api/books/${bookId}/prompts/approve`, 'POST', { subjectIds: actionSubjectIds.length ? actionSubjectIds : undefined }); }
+  async function createBatch() {
+    if (generationScope === 'selected' && !generationSubjectIds?.length) { setError('Select at least one subject for this generation batch.'); return; }
+    const result = await apiAction('create-batch', `/api/books/${bookId}/batches`, 'POST', { subjectIds: generationSubjectIds, variantCount });
+    if (result) { clearActionSubjects(); setGenerationScope('all'); setTab('generate'); }
+  }
+  async function savePrompt() {
+    if (!promptEditor) return;
+    const result = await apiAction(`save-prompt-${promptEditor.id}`, `/api/books/${bookId}/subjects/${promptEditor.id}`, 'PATCH', { ...promptDraft, variants: promptDraft.variants, approved: true });
+    if (result) setPromptEditor(null);
+  }
+  async function moveSubject(subjectId: string, direction: -1 | 1) { await apiAction(`move-${subjectId}`, `/api/books/${bookId}/subjects/${subjectId}`, 'PATCH', { action: 'move', direction }); }
+  async function saveSettings() { const result = await apiAction('save-settings', `/api/books/${bookId}`, 'PATCH', settings); if (result) setSettingsOpen(false); }
+  async function deleteBook() { const result = await apiAction('delete-book', `/api/books/${bookId}`, 'DELETE'); if (result) window.location.href = '/'; }
+  function createExport() { setExportConfirmOpen(true); }
+  async function confirmExport() { const result = await apiAction('create-export', `/api/books/${bookId}/exports`, 'POST', { profile: book?.outputProfile || 'clean_line_art' }); if (result) setExportConfirmOpen(false); }
+  function openLightbox(subject: Subject, candidate: Candidate) { setLightbox({ subject, candidate }); }
+
+  function openPromptEditor(subject: Subject) {
+    const revision = subject.currentPromptRevision;
+    setPromptEditor(subject);
+    setPromptDraft({ rawSubject: subject.rawSubject, constraints: subject.constraints || '', variantNotes: subject.variantNotes || '', canonicalPrompt: revision?.canonicalPrompt || '', variants: revision?.variants.map((variant) => variant.prompt) || [] });
+  }
+
+  const filteredReviewSubjects = useMemo(() => {
+    if (!book) return [];
+    const filtered = book.subjects.filter((subject) => {
+      if (reviewFilter === 'missing') return !subject.finalSelection;
+      if (reviewFilter === 'failed') return subject.candidates.some((candidate) => candidate.status === 'failed');
+      if (reviewFilter === 'selected') return Boolean(subject.finalSelection);
+      return true;
+    });
+    return [...filtered].sort((left, right) => {
+      if (reviewSort === 'activity') {
+        const leftDate = left.candidates[0]?.createdAt || '';
+        const rightDate = right.candidates[0]?.createdAt || '';
+        return rightDate.localeCompare(leftDate);
+      }
+      if (reviewSort === 'status') return statusLabel(left.status).localeCompare(statusLabel(right.status));
+      return left.position - right.position;
+    });
+  }, [book, reviewFilter, reviewSort]);
+
+  const generationSubjectIds = !book || generationScope === 'all'
+    ? undefined
+    : generationScope === 'selected'
+      ? actionSubjectIds
+      : generationScope === 'missing'
+        ? book.subjects.filter((subject) => !subject.finalSelection).map((subject) => subject.id)
+        : book.subjects.filter((subject) => subject.status === 'needs_attention' || subject.candidates.some((candidate) => candidate.status === 'failed')).map((subject) => subject.id);
+
+
+
+  if (loading && !book) return <AppShell><div className="main-inner"><div className="empty-state"><span className="spinner dark" /><p className="muted">Loading book…</p></div></div></AppShell>;
+  if (!book) return <AppShell><div className="main-inner"><div className="notice danger">{error || 'Book not found.'}</div></div></AppShell>;
+
+  const selectedPercent = book.progress.subjectCount ? Math.round((book.progress.selectedCount / book.progress.subjectCount) * 100) : 0;
+  const readyPromptCount = book.subjects.filter((subject) => subject.currentPromptRevision?.status === 'approved').length;
+  const missingPromptCount = book.subjects.filter((subject) => !subject.currentPromptRevision || subject.status === 'needs_prompt').length;
+  const failedCount = book.subjects.filter((subject) => subject.candidates.some((candidate) => candidate.status === 'failed')).length;
+
+  return (
+    <AppShell>
+      <div className="main-inner">
+        <div className="row" style={{ marginBottom: 16 }}><Link href="/" className="button ghost small">← Books</Link><span className="micro">/</span><span className="micro">{book.title}</span></div>
+        <section className="book-hero">
+          <div><div className="eyebrow">Book workspace</div><h1>{book.title}</h1><p className="muted">{book.description || 'A persistent workspace for building your coloring-book image set.'}</p><div className="row" style={{ marginTop: 16 }}><span className="status" style={{ color: '#e5e2ff', background: 'rgba(255,255,255,.14)' }}><span className="status-dot" />{book.progress.selectedCount} of {book.progress.subjectCount} final</span><span className="micro" style={{ color: '#d9d7f5' }}>Last activity {dateLabel(book.lastActivityAt)}</span></div></div>
+          <div className="button-row"><button className="button" type="button" onClick={openImport}>＋ Add subjects</button><button className="button" type="button" onClick={() => setTab('review')}>Open review →</button></div>
+        </section>
+        <nav className="tabbar" aria-label="Book sections">{tabs.map((item) => <button key={item.id} className={`tab ${tab === item.id ? 'active' : ''}`} type="button" onClick={() => setTab(item.id)}>{item.label}</button>)}</nav>
+        {error ? <div className="notice danger" style={{ marginBottom: 16 }}>{error}</div> : null}
+
+        {tab === 'overview' ? <div className="stack"><section className="grid grid-4"><div className="metric"><span className="metric-value">{book.progress.subjectCount}</span><span className="metric-label">Subjects in book</span></div><div className="metric success"><span className="metric-value">{book.progress.selectedCount}</span><span className="metric-label">Final images</span></div><div className="metric warning"><span className="metric-value">{missingPromptCount}</span><span className="metric-label">Need prompts</span></div><div className="metric"><span className="metric-value">{book.progress.candidateCount}</span><span className="metric-label">Candidates generated</span></div></section><section className="grid grid-2"><div className="card card-pad stack"><div className="card-header compact"><div><h2>Next actions</h2><p className="muted">Keep the book moving one subject at a time.</p></div></div>{book.progress.subjectCount === 0 ? <div className="notice">Start by adding your first subject list.</div> : null}{missingPromptCount > 0 ? <div className="row-between"><div><h3>Prepare prompts</h3><p className="muted">{missingPromptCount} subjects are waiting for prompt preparation.</p></div><button className="button small" type="button" onClick={() => { setTab('prompts'); clearActionSubjects(); }}>Open prompt studio</button></div> : null}{readyPromptCount > 0 ? <div className="row-between"><div><h3>Generate candidates</h3><p className="muted">{readyPromptCount} approved subjects can be generated.</p></div><button className="button small" type="button" onClick={() => setTab('generate')}>Open generation</button></div> : null}{book.progress.selectedCount > 0 ? <div className="row-between"><div><h3>Export current progress</h3><p className="muted">Exports are snapshots and can be partial.</p></div><button className="button small" type="button" onClick={() => setTab('exports')}>Open exports</button></div> : null}</div><div className="card card-pad stack"><div className="card-header compact"><div><h2>Book progress</h2><p className="muted">No fixed target. Add and complete subjects at your own pace.</p></div><strong style={{ fontSize: 22 }}>{selectedPercent}%</strong></div><div className="progress-track"><span style={{ width: `${selectedPercent}%` }} /></div><div className="row-between"><span className="muted">{book.progress.selectedCount} final selections</span><span className="muted">{book.progress.subjectCount - book.progress.selectedCount} still open</span></div><div className="notice">{failedCount ? `${failedCount} subject${failedCount === 1 ? '' : 's'} has failed generation work.` : 'No generation failures need attention.'}</div></div></section><section className="card card-pad"><div className="card-header compact"><div><h2>Book settings</h2><p className="muted">Directions and defaults apply to new prompt work.</p></div><button className="button secondary small" type="button" onClick={() => setSettingsOpen(true)}>Edit settings</button></div><div className="grid grid-3"><div><div className="micro">Audience</div><strong>{book.audience || 'Not set'}</strong></div><div><div className="micro">Default variants</div><strong>{book.defaultVariantCount}</strong></div><div><div className="micro">Output profile</div><strong>{book.outputProfile.replaceAll('_', ' ')}</strong></div></div><p className="muted" style={{ marginTop: 14 }}>{book.globalDirections || 'No general directions yet.'}</p></section></div> : null}
+
+        {tab === 'subjects' ? <section className="card"><div className="card-pad"><div className="card-header compact"><div><h2>Subjects</h2><p className="muted">Add more subjects whenever the book grows. Existing work remains untouched.</p></div><div className="button-row"><button className="button secondary small" type="button" onClick={selectAllActionSubjects}>Select all</button><button className="button small" type="button" onClick={openImport}>＋ Add subjects</button></div></div></div>{book.subjects.length === 0 ? <div className="empty-state"><div className="empty-icon">＋</div><h3>No subjects yet</h3><p className="muted">Start with a CSV, a pasted list or a small batch of subjects.</p><button className="button" type="button" onClick={openImport}>Add first subjects</button></div> : <div className="subject-table"><div className="subject-table-head"><span>#</span><span>Subject</span><span>Prompt</span><span>Status</span><span>Actions</span></div>{book.subjects.map((subject) => <div className="subject-table-row" key={subject.id}><span className="subject-position">{String(subject.position).padStart(3, '0')}</span><div><div className="subject-name">{subject.normalizedName}</div><div className="subject-subline">{subject.candidates.length} candidate{subject.candidates.length === 1 ? '' : 's'} · {subject.finalSelection ? 'final selected' : 'no final yet'}</div></div><div className="prompt-cell">{subject.currentPromptRevision?.canonicalPrompt || 'No prompt prepared yet.'}</div><span className={`status ${statusClass(subject.status)}`}><span className="status-dot" />{statusLabel(subject.status)}</span><div className="table-actions"><button className="icon-button" type="button" onClick={() => void moveSubject(subject.id, -1)} disabled={subject.position === 1 || busy === `move-${subject.id}`} aria-label={`Move ${subject.normalizedName} up`}>↑</button><button className="icon-button" type="button" onClick={() => void moveSubject(subject.id, 1)} disabled={subject.position === book.subjects.length || busy === `move-${subject.id}`} aria-label={`Move ${subject.normalizedName} down`}>↓</button><button className="button ghost small" type="button" onClick={() => { setTab('prompts'); openPromptEditor(subject); }}>Open</button></div></div>)}</div>}</section> : null}
+
+        {tab === 'prompts' ? <div className="stack"><section className="card card-pad"><div className="card-header compact"><div><h2>Prompt studio</h2><p className="muted">Prepare and approve prompts before generating images. Select subjects to work in bulk.</p></div><div className="button-row"><button className="button secondary small" type="button" onClick={selectAllActionSubjects}>Select all</button><button className="button ghost small" type="button" onClick={clearActionSubjects}>Clear</button><button className="button small" type="button" onClick={() => void preparePrompts()} disabled={busy === 'prepare-prompts'}>{busy === 'prepare-prompts' ? 'Queueing…' : 'Prepare prompts'}</button><button className="button secondary small" type="button" onClick={() => void approvePrompts()} disabled={busy === 'approve-prompts'}>{busy === 'approve-prompts' ? 'Approving…' : 'Approve selected'}</button></div></div>{actionSubjectIds.length ? <div className="notice success">{actionSubjectIds.length} subject{actionSubjectIds.length === 1 ? '' : 's'} selected for the next action.</div> : <div className="notice">No subjects selected. Actions apply to all subjects.</div>}</section><section className="card"><div className="subject-table"><div className="subject-table-head"><span></span><span>Subject</span><span>Prompt revision</span><span>Status</span><span>Actions</span></div>{book.subjects.map((subject) => <div className="subject-table-row" key={subject.id}><input className="select-box" type="checkbox" checked={actionSubjectIds.includes(subject.id)} onChange={() => toggleActionSubject(subject.id)} aria-label={`Select ${subject.normalizedName}`} /><div><div className="subject-name">{subject.normalizedName}</div><div className="subject-subline">{subject.currentPromptRevision ? `Revision ${subject.currentPromptRevision.revisionNumber} · ${subject.currentPromptRevision.variantCount} variants · ${subject.promptRevisions.length} saved` : 'No revision'}{subject.warnings?.length ? ` · ${subject.warnings.length} warning${subject.warnings.length === 1 ? '' : 's'}` : ''}</div></div><div className="prompt-cell">{subject.currentPromptRevision?.canonicalPrompt || 'Waiting for preparation.'}</div><span className={`status ${statusClass(subject.currentPromptRevision?.status || subject.status)}`}>{statusLabel(subject.currentPromptRevision?.status || subject.status)}</span><div className="table-actions"><button className="button ghost small" type="button" onClick={() => openPromptEditor(subject)}>Edit</button></div></div>)}</div></section></div> : null}
+
+        {tab === 'generate' ? <div className="stack"><section className="card card-pad"><div className="card-header compact"><div><h2>Generate candidates</h2><p className="muted">Create a new batch without replacing any previous candidates.</p></div><span className="status brand">{generationScope === 'all' ? 'All approved subjects' : generationScope === 'selected' ? `${actionSubjectIds.length} selected` : generationScope === 'missing' ? 'Subjects without a final' : 'Subjects needing attention'}</span></div><div className="grid grid-2"><div className="field"><label htmlFor="generation-variants">Variants for this batch</label><select id="generation-variants" value={variantCount} onChange={(event) => setVariantCount(Number(event.target.value))}>{[1, 2, 3, 4, 5].map((value) => <option key={value} value={value}>{value} {value === 1 ? 'variant' : 'variants'}</option>)}</select><small>Choose 1–5 variants for this batch. Earlier candidates stay in history.</small></div><div className="field"><label htmlFor="generation-scope">Subject scope</label><select id="generation-scope" value={generationScope} onChange={(event) => setGenerationScope(event.target.value as typeof generationScope)}><option value="all">All approved subjects</option><option value="selected">Selected subjects</option><option value="missing">Subjects without a final image</option><option value="attention">Subjects needing regeneration</option></select><small>{generationSubjectIds ? `${generationSubjectIds.length} subjects in this scope.` : `${readyPromptCount} approved subjects available.`} Use Prompt studio to select subjects.</small></div></div><div className="button-row" style={{ marginTop: 17 }}><button className="button" type="button" onClick={() => void createBatch()} disabled={busy === 'create-batch' || (generationSubjectIds ? generationSubjectIds.length === 0 : !readyPromptCount)}>{busy === 'create-batch' ? <><span className="spinner" />Creating batch…</> : '＋ Create generation batch'}</button><button className="button secondary" type="button" onClick={() => setTab('prompts')}>Review prompts first</button></div></section><section className="card card-pad"><div className="card-header compact"><div><h2>Generation history</h2><p className="muted">Batches remain available so you can understand where every image came from.</p></div></div>{book.batches.length === 0 ? <div className="notice">No generation batches yet.</div> : <div className="batch-list">{book.batches.map((batch) => { const done = batch.candidateCount ? Math.round((batch.completedCount / batch.candidateCount) * 100) : 0; return <div className="batch-row" key={batch.id}><div><h3>{batch.name}</h3><p className="micro">{batch.subjectCount} subjects · {batch.variantCount} variants · {dateLabel(batch.createdAt)}</p><div className="progress-track" style={{ marginTop: 7 }}><span style={{ width: `${done}%` }} /></div></div><span className={`status ${statusClass(batch.status)}`}>{statusLabel(batch.status)}</span><span className="micro">{batch.completedCount}/{batch.candidateCount} ready</span><div className="batch-actions">{batch.status === 'running' ? <button className="button ghost small" type="button" onClick={() => void apiAction(`pause-${batch.id}`, `/api/batches/${batch.id}/pause`)}>Pause</button> : null}{batch.status === 'paused' ? <button className="button ghost small" type="button" onClick={() => void apiAction(`resume-${batch.id}`, `/api/batches/${batch.id}/resume`)}>Resume</button> : null}{['queued', 'running', 'paused'].includes(batch.status) ? <button className="button danger small" type="button" onClick={() => void apiAction(`cancel-${batch.id}`, `/api/batches/${batch.id}/cancel`)}>Cancel</button> : null}</div></div>; })}</div>}</section></div> : null}
+
+        {tab === 'review' ? <div className="stack"><section className="card card-pad"><div className="card-header compact"><div><h2>Review gallery</h2><p className="muted">Compare candidates side by side, inspect generation details and choose one final image per subject.</p></div><div className="button-row"><select value={reviewFilter} onChange={(event) => setReviewFilter(event.target.value)} aria-label="Filter review subjects"><option value="all">All subjects</option><option value="missing">Missing final</option><option value="selected">Final selected</option><option value="failed">Generation errors</option></select><select value={reviewSort} onChange={(event) => setReviewSort(event.target.value)} aria-label="Sort review subjects"><option value="position">Sort by position</option><option value="activity">Sort by latest activity</option><option value="status">Sort by status</option></select><span className="status success">{book.progress.selectedCount}/{book.progress.subjectCount} final</span></div></div></section>{filteredReviewSubjects.length === 0 ? <div className="card empty-state"><div className="empty-icon">✓</div><h3>Nothing needs review here</h3><p className="muted">Try another filter or generate candidates for more subjects.</p></div> : <div className="review-list">{filteredReviewSubjects.map((subject) => <article className="review-group" key={subject.id}><div className="review-group-header"><div><div className="subject-position">#{String(subject.position).padStart(3, '0')}</div><h3>{subject.normalizedName}</h3><p className="micro">{subject.candidates.length} candidate{subject.candidates.length === 1 ? '' : 's'} · {subject.finalSelection ? 'Final selected' : 'Needs a final choice'}</p></div><div className="button-row"><span className={`status ${subject.finalSelection ? 'success' : 'warning'}`}>{subject.finalSelection ? 'Final ready' : 'Needs choice'}</span><button className="button secondary small" type="button" onClick={() => { setTab('prompts'); openPromptEditor(subject); }}>Prompt</button></div></div><div className="candidate-grid">{subject.candidates.length === 0 ? <div className="notice" style={{ gridColumn: '1 / -1' }}>No candidates yet. Generate this subject from the Generation tab.</div> : subject.candidates.map((candidate) => { const isFinal = subject.finalSelection?.candidateId === candidate.id; return <div className={`candidate-card ${isFinal ? 'final' : ''}`} key={candidate.id}>{candidate.imageUrl ? <button className="candidate-image candidate-image-button" type="button" onClick={() => openLightbox(subject, candidate)} aria-label={'Open ' + subject.normalizedName + ' variant ' + candidate.variantNumber}><Image src={candidate.imageUrl} alt={subject.normalizedName + ', variant ' + candidate.variantNumber} width={320} height={414} unoptimized /></button> : <div className="candidate-image"><div className="candidate-placeholder"><span className={`status ${statusClass(candidate.status)}`}>{statusLabel(candidate.status)}</span>{candidate.errorMessage ? <small>{candidate.errorMessage}</small> : null}</div></div>}<div className="candidate-meta"><div className="candidate-meta-top"><span className="micro">V{candidate.variantNumber} · {dateLabel(candidate.createdAt)}</span>{isFinal ? <span className="status success">Final</span> : null}</div><small>{candidate.batch.name} · {candidate.provider || 'provider pending'} · {candidate.model || 'model pending'}</small><div className="button-row">{candidate.status === 'succeeded' ? <><button className={`button small ${isFinal ? 'secondary' : ''}`} type="button" onClick={() => void apiAction(`select-${candidate.id}`, `/api/subjects/${subject.id}/selection`, 'PUT', { candidateId: isFinal ? null : candidate.id })}>{isFinal ? 'Remove final' : 'Set as final'}</button><button className="button ghost small" type="button" onClick={() => openLightbox(subject, candidate)}>Details</button><button className="button ghost small" type="button" onClick={() => void apiAction(`retry-${candidate.id}`, `/api/candidates/${candidate.id}/retry`)} disabled={busy === `retry-${candidate.id}`}>{busy === `retry-${candidate.id}` ? 'Queueing…' : 'Generate more'}</button></> : candidate.status === 'failed' ? <button className="button secondary small" type="button" onClick={() => void apiAction(`retry-${candidate.id}`, `/api/candidates/${candidate.id}/retry`)} disabled={busy === `retry-${candidate.id}`}>{busy === `retry-${candidate.id}` ? 'Queueing…' : 'Retry failed'}</button> : <span className={`status ${statusClass(candidate.status)}`}>{statusLabel(candidate.status)}</span>}</div></div></div>; })}</div></article>)}</div>}</div> : null}
+
+        {tab === 'exports' ? <div className="stack"><section className="card card-pad"><div className="card-header compact"><div><h2>Export current progress</h2><p className="muted">Exports are immutable snapshots. Confirm the current selection and create another version whenever you need.</p></div><button className="button" type="button" onClick={createExport} disabled={busy === 'create-export' || book.progress.selectedCount === 0}>{busy === 'create-export' ? <><span className="spinner" />Packaging…</> : '＋ Create export'}</button></div><div className="grid grid-3"><div className="metric success"><span className="metric-value">{book.progress.selectedCount}</span><span className="metric-label">Images included</span></div><div className="metric warning"><span className="metric-value">{book.progress.subjectCount - book.progress.selectedCount}</span><span className="metric-label">Subjects not included</span></div><div className="metric"><span className="metric-value">{book.progress.subjectCount}</span><span className="metric-label">Subjects in book</span></div></div><div className="export-subject-list">{book.subjects.filter((subject) => subject.finalSelection).slice(0, 8).map((subject) => <span className="status success" key={subject.id}>#{String(subject.position).padStart(3, '0')} {subject.normalizedName}</span>)}{book.progress.selectedCount > 8 ? <span className="status neutral">＋{book.progress.selectedCount - 8} more</span> : null}</div></section><section className="card card-pad"><div className="card-header compact"><div><h2>Export history</h2><p className="muted">Earlier versions remain downloadable and reproducible.</p></div></div>{book.exports.length === 0 ? <div className="notice">No exports yet.</div> : <div className="export-list">{book.exports.map((item) => <div className="export-row" key={item.id}><div className="export-version">v{String(item.version).padStart(2, '0')}</div><div><h3>{item.includedCount} images</h3><p className="micro">{item.missingCount ? `${item.missingCount} subjects missing · ` : ''}{dateLabel(item.createdAt)}</p></div><span className={`status ${item.missingCount ? 'warning' : 'success'}`}>{item.missingCount ? 'Partial' : 'Complete'}</span><a className="button secondary small" href={`/api/exports/${item.id}/download`}>Download ↓</a></div>)}</div>}</section></div> : null}
+
+        {activeWork ? <div className="sticky-bar" style={{ marginTop: 18 }}><div className="row"><span className="spinner dark" /><div><strong>Work in progress</strong><p className="micro">The worker is preparing prompts or generating images. This page refreshes automatically.</p></div></div><button className="button secondary small" type="button" onClick={() => void load(true)}>Refresh now</button></div> : null}
+      </div>
+      {exportConfirmOpen ? <div className="modal-backdrop"><div className="modal stack" role="dialog" aria-modal="true"><div className="modal-header"><div><div className="eyebrow">Export confirmation</div><h2>Create the next snapshot?</h2><p className="muted">The export includes only subjects with a current final selection. Earlier versions remain unchanged.</p></div><button className="icon-button" type="button" aria-label="Close" onClick={() => setExportConfirmOpen(false)}>×</button></div><div className="grid grid-3"><div className="metric success"><span className="metric-value">{book.progress.selectedCount}</span><span className="metric-label">Images included</span></div><div className="metric warning"><span className="metric-value">{book.progress.subjectCount - book.progress.selectedCount}</span><span className="metric-label">Subjects missing</span></div><div className="metric"><span className="metric-value">{book.outputProfile.replaceAll('_', ' ')}</span><span className="metric-label">Output profile</span></div></div><div className="button-row" style={{ justifyContent: 'flex-end' }}><button className="button secondary" type="button" onClick={() => setExportConfirmOpen(false)}>Cancel</button><button className="button" type="button" onClick={() => void confirmExport()} disabled={busy === 'create-export'}>{busy === 'create-export' ? 'Packaging…' : 'Confirm and export'}</button></div></div></div> : null}
+
+      {lightbox ? <div className="modal-backdrop" onClick={() => setLightbox(null)}><div className="lightbox" role="dialog" aria-modal="true" onClick={(event) => event.stopPropagation()}><div className="modal-header"><div><div className="eyebrow">Candidate details</div><h2>{lightbox.subject.normalizedName} · Variant {lightbox.candidate.variantNumber}</h2><p className="muted">{lightbox.candidate.batch.name} · {dateLabel(lightbox.candidate.createdAt)}</p></div><button className="icon-button" type="button" aria-label="Close" onClick={() => setLightbox(null)}>×</button></div><div className="lightbox-grid"><div className="lightbox-image">{lightbox.candidate.imageUrl ? <Image src={lightbox.candidate.imageUrl} alt={lightbox.subject.normalizedName + ', enlarged'} width={760} height={980} unoptimized /> : <div className="candidate-placeholder">Image unavailable</div>}</div><div className="stack"><div className="notice"><strong>Provider</strong><br />{lightbox.candidate.provider || 'Pending'} · {lightbox.candidate.model || 'Pending'}</div><div className="field"><label>Prompt used</label><textarea value={lightbox.candidate.promptUsed} readOnly /></div><div className="button-row" style={{ justifyContent: 'flex-end' }}><button className="button" type="button" onClick={() => setLightbox(null)}>Close</button></div></div></div></div></div> : null}
+
+
+      {importOpen ? <div className="drawer-backdrop"><aside className="drawer"><div className="drawer-header"><div><div className="eyebrow">Add subjects</div><h2>Grow this book</h2><p className="muted">Review every imported row before it changes the book. Existing subjects stay untouched.</p></div><button className="icon-button" type="button" aria-label="Close" onClick={() => setImportOpen(false)}>×</button></div><div className="stack"><div className="field"><label htmlFor="import-mode">Import mode</label><select id="import-mode" value={importMode} onChange={(event) => setImportMode(event.target.value as typeof importMode)}><option value="append">Add subjects</option><option value="review">Review possible duplicates only</option></select><small>Review mode never writes subjects; it only records the preview result in the interface.</small></div><div className="field"><label htmlFor="import-format">Input format</label><select id="import-format" value={importFormat} onChange={(event) => setImportFormat(event.target.value)}><option value="auto">Detect automatically</option><option value="csv">CSV</option><option value="text">One subject per line</option><option value="combined">Directions + subjects</option></select></div><div className="field"><label htmlFor="import-text">Subject list or mega-prompt</label><textarea id="import-text" value={importText} onChange={(event) => { setImportText(event.target.value); setPreview(null); }} placeholder={'position,subject,constraints,variant_notes\n1,\"One large pumpkin\",\"No face\",\"Centered\"\n2,\"One owl on a branch\",\"Simple feathers\",\"Left-facing\"'} style={{ minHeight: 210 }} /><div className="button-row"><label className="button secondary small" htmlFor="import-file">Upload CSV/TXT<input id="import-file" type="file" accept=".csv,.txt,text/csv,text/plain" onChange={handleImportFile} hidden /></label><button className="button small" type="button" onClick={() => void previewImport()} disabled={!importText.trim() || busy === 'preview-import'}>{busy === 'preview-import' ? 'Reading…' : 'Review import'}</button></div></div>{preview ? <div className="stack"><div className="notice success">{preview.subjects.length} subject{preview.subjects.length === 1 ? '' : 's'} detected as {preview.format}. Nothing has been added yet.</div>{preview.detectedDirections ? <div className="field"><label htmlFor="detected-directions">Detected general directions</label><textarea id="detected-directions" value={preview.detectedDirections} onChange={(event) => setPreview((current) => current ? { ...current, detectedDirections: event.target.value } : null)} /></div> : null}{preview.needsLlmFallback ? <div className="notice warning">This preview contains an LLM interpretation. Confirm the reviewed rows before adding them.</div> : null}{preview.warnings.length ? <div className="notice warning"><strong>{preview.warnings.length} warning{preview.warnings.length === 1 ? '' : 's'}</strong><ul>{preview.warnings.map((warning, index) => <li key={index}>{warning.message}</li>)}</ul></div> : null}{preview.errors.length ? <div className="notice danger"><strong>Resolve these issues first</strong><ul>{preview.errors.map((item, index) => <li key={index}>{item.message}</li>)}</ul></div> : null}<div className="import-preview">{preview.subjects.map((subject, index) => <div className="preview-row" key={index}><span className="subject-position">{String(index + 1).padStart(2, '0')}</span><div className="preview-fields"><input value={subject.rawSubject} onChange={(event) => editPreview(index, 'rawSubject', event.target.value)} aria-label={'Subject ' + (index + 1)} /><input value={subject.constraints || ''} onChange={(event) => editPreview(index, 'constraints', event.target.value)} placeholder="Local constraints" aria-label={'Constraints ' + (index + 1)} /><input value={subject.variantNotes || ''} onChange={(event) => editPreview(index, 'variantNotes', event.target.value)} placeholder="Variant notes" aria-label={'Variant notes ' + (index + 1)} /></div><div className="preview-actions"><button className="icon-button" type="button" onClick={() => movePreview(index, -1)} disabled={index === 0} aria-label={'Move subject ' + (index + 1) + ' up'}>↑</button><button className="icon-button" type="button" onClick={() => movePreview(index, 1)} disabled={index === preview.subjects.length - 1} aria-label={'Move subject ' + (index + 1) + ' down'}>↓</button><button className="icon-button" type="button" onClick={() => removePreview(index)} aria-label={'Remove subject ' + (index + 1)}>×</button></div></div>)}</div><div className="button-row" style={{ justifyContent: 'flex-end' }}><button className="button secondary" type="button" onClick={() => setPreview(null)}>Edit input</button>{importMode === 'review' ? <button className="button" type="button" onClick={() => void confirmImport()} disabled={Boolean(preview.errors.length) || !preview.subjects.length || busy === 'confirm-import'}>{busy === 'confirm-import' ? 'Reviewing…' : 'Review without adding'}</button> : <button className="button" type="button" onClick={() => void confirmImport()} disabled={Boolean(preview.errors.length) || !preview.subjects.length || busy === 'confirm-import'}>{busy === 'confirm-import' ? 'Adding…' : 'Add subjects to book'}</button>}</div></div> : <div className="notice">The import preview flags duplicates, ambiguous lines and existing subjects before anything is added.</div>}</div></aside></div> : null}
+      {promptEditor ? <div className="modal-backdrop"><div className="modal"><div className="modal-header"><div><div className="eyebrow">Prompt revision</div><h2>Edit {promptEditor.normalizedName}</h2><p className="muted">Save creates a new revision. Earlier prompts and candidates remain available.</p></div><button className="icon-button" type="button" aria-label="Close" onClick={() => setPromptEditor(null)}>×</button></div><div className="prompt-editor">{promptEditor.warnings?.length ? <div className="notice warning"><strong>Import warnings</strong><ul>{promptEditor.warnings.map((warning, index) => <li key={index}>{warning.message || 'Review this subject.'}</li>)}</ul></div> : null}<div className="grid grid-2"><div className="field"><label>Subject</label><input value={promptDraft.rawSubject} onChange={(event) => setPromptDraft((draft) => ({ ...draft, rawSubject: event.target.value }))} /></div><div className="field"><label>Constraints</label><input value={promptDraft.constraints} onChange={(event) => setPromptDraft((draft) => ({ ...draft, constraints: event.target.value }))} /></div></div><div className="field"><label>Variant notes</label><input value={promptDraft.variantNotes} onChange={(event) => setPromptDraft((draft) => ({ ...draft, variantNotes: event.target.value }))} /></div><div className="field"><label>Canonical prompt</label><textarea value={promptDraft.canonicalPrompt} onChange={(event) => setPromptDraft((draft) => ({ ...draft, canonicalPrompt: event.target.value }))} /></div><div className="prompt-variant-grid">{promptDraft.variants.map((variant, index) => <div className="field" key={index}><label>Variant {index + 1}</label><textarea value={variant} onChange={(event) => setPromptDraft((draft) => ({ ...draft, variants: draft.variants.map((value, valueIndex) => valueIndex === index ? event.target.value : value) }))} /></div>)}</div>{promptEditor.promptRevisions.length > 1 ? <div className="stack"><h3>Revision history</h3><div className="activity-list">{promptEditor.promptRevisions.map((revision) => <div className="activity-row" key={revision.id}><span className="activity-dot" /><div><strong>Revision {revision.revisionNumber}</strong><p className="micro">{revision.status} · {revision.preparationMethod} · {revision.variantCount} variants · {dateLabel(revision.createdAt)}</p></div></div>)}</div></div> : null}<div className="button-row" style={{ justifyContent: 'flex-end' }}><button className="button secondary" type="button" onClick={() => setPromptEditor(null)}>Cancel</button><button className="button" type="button" onClick={() => void savePrompt()} disabled={busy === `save-prompt-${promptEditor.id}` || !promptDraft.canonicalPrompt.trim() || promptDraft.variants.length === 0}>{busy === `save-prompt-${promptEditor.id}` ? 'Saving…' : 'Save and approve'}</button></div></div></div></div> : null}
+
+      {settingsOpen ? <div className="modal-backdrop"><form className="modal stack" onSubmit={(event) => { event.preventDefault(); void saveSettings(); }}><div className="modal-header"><div><div className="eyebrow">Book settings</div><h2>Edit book details</h2><p className="muted">New prompt work will use the updated directions.</p></div><button className="icon-button" type="button" aria-label="Close" onClick={() => setSettingsOpen(false)}>×</button></div><div className="field"><label>Title</label><input value={settings.title} onChange={(event) => setSettings((draft) => ({ ...draft, title: event.target.value }))} required /></div><div className="grid grid-2"><div className="field"><label>Audience</label><input value={settings.audience} onChange={(event) => setSettings((draft) => ({ ...draft, audience: event.target.value }))} /></div><div className="field"><label>Default variants</label><select value={settings.defaultVariantCount} onChange={(event) => setSettings((draft) => ({ ...draft, defaultVariantCount: Number(event.target.value) }))}>{[1, 2, 3, 4, 5].map((value) => <option key={value} value={value}>{value}</option>)}</select></div></div><div className="field"><label>Description</label><input value={settings.description} onChange={(event) => setSettings((draft) => ({ ...draft, description: event.target.value }))} /></div><div className="field"><label>General directions</label><textarea value={settings.globalDirections} onChange={(event) => setSettings((draft) => ({ ...draft, globalDirections: event.target.value }))} /></div><div className="button-row" style={{ justifyContent: 'space-between' }}><button className="button danger" type="button" onClick={() => { setSettingsOpen(false); setDeleteOpen(true); }}>Delete book</button><div className="button-row"><button className="button secondary" type="button" onClick={() => setSettingsOpen(false)}>Cancel</button><button className="button" type="submit" disabled={busy === 'save-settings'}>{busy === 'save-settings' ? 'Saving…' : 'Save settings'}</button></div></div></form></div> : null}
+
+      {deleteOpen ? <div className="modal-backdrop"><div className="modal stack"><div className="modal-header"><div><div className="eyebrow" style={{ color: 'var(--danger)' }}>Permanent action</div><h2>Delete this book?</h2><p className="muted">This removes the book, subjects, candidates, prompt history and export records. It cannot be undone.</p></div><button className="icon-button" type="button" aria-label="Close" onClick={() => setDeleteOpen(false)}>×</button></div><div className="notice danger">You are about to delete <strong>{book.title}</strong> and all of its stored work.</div><div className="button-row" style={{ justifyContent: 'flex-end' }}><button className="button secondary" type="button" onClick={() => setDeleteOpen(false)}>Keep book</button><button className="button danger" type="button" onClick={() => void deleteBook()} disabled={busy === 'delete-book'}>{busy === 'delete-book' ? 'Deleting…' : 'Delete permanently'}</button></div></div></div> : null}
+    </AppShell>
+  );
+}

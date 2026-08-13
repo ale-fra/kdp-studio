@@ -1,0 +1,38 @@
+import path from 'node:path';
+
+export const STORAGE_ROOT = process.env.KDP_STORAGE_ROOT || path.join(process.cwd(), 'storage');
+
+export const WORKER_ID = process.env.WORKER_ID || `kdp-worker-${process.pid}`;
+export const WORKER_POLL_MS = positiveInteger(process.env.WORKER_POLL_MS, 1500);
+export const PROMPT_PREPARATION_CONCURRENCY = positiveInteger(process.env.PROMPT_PREPARATION_CONCURRENCY, 3);
+export const MIN_VARIANTS = 1;
+export const MAX_VARIANTS = 5;
+export const DEFAULT_VARIANTS = 3;
+export const MAX_AUTO_ATTEMPTS = 3;
+export const GENERATION_CONCURRENCY = positiveInteger(
+  process.env.GENERATION_CONCURRENCY || process.env.OPENAI_OAUTH_IMAGE_CONCURRENCY,
+  5,
+);
+export const KDP_WIDTH = 2550;
+export const KDP_HEIGHT = 3300;
+
+export function clampVariantCount(value: unknown, fallback = DEFAULT_VARIANTS) {
+  const parsed = typeof value === 'number' ? value : Number.parseInt(String(value || ''), 10);
+  if (!Number.isInteger(parsed)) return fallback;
+  return Math.min(MAX_VARIANTS, Math.max(MIN_VARIANTS, parsed));
+}
+
+export function positiveInteger(value: string | undefined, fallback: number) {
+  const parsed = Number.parseInt(value || '', 10);
+  return Number.isInteger(parsed) && parsed > 0 ? parsed : fallback;
+}
+
+export function slugify(value: string) {
+  return value
+    .normalize('NFKD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 80) || 'subject';
+}

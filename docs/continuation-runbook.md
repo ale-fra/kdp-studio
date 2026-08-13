@@ -1,0 +1,49 @@
+# Continuation runbook
+
+This file is the handoff instruction for continuing the product goal in a new
+Codex session. The authoritative requirements remain in
+`docs/product-spec.md`; this runbook only explains how to resume safely.
+
+For a copy-paste prompt that starts the next session with `goal`, use
+`docs/goal-instructions.md`.
+
+## Goal to resume
+
+Continue implementing and verifying the complete standalone KDP Image Variant
+Studio product until the acceptance criteria in `docs/product-spec.md` are
+proven. Keep the application centered on persistent Books, with no fixed
+subject count or 40-subject gate. Preserve historical prompts, candidates and
+exports. Do not modify or reuse YYC Studio code or tables.
+
+## Current product boundary
+
+- Next.js web app plus separate Node worker.
+- PostgreSQL on PVE, dedicated `kdp_image_studio` schema.
+- Server-side local OpenAI OAuth bridge adapter; never expose it to the browser.
+- Local storage for original files, normalized PNGs and ZIP snapshots.
+- 1–5 variants per generation, configurable per action.
+- One final selection per subject; previous candidates remain available.
+- Partial, versioned exports are allowed at any time and never overwrite an
+  earlier export.
+- Future composition/background/frame and Canva-oriented export are planned
+  extension points; do not claim Canva import compatibility until verified
+  against the actual Canva workflow.
+
+## Safe resume sequence
+
+1. Read `docs/product-spec.md`, `docs/architecture.md` and this file.
+2. Inspect the current `git status` and preserve unrelated user changes.
+3. Run the checks in `docs/local-testing.md` before changing behavior.
+4. If browser verification is needed, use a disposable clearly named book;
+   never delete an existing book or database data without an explicit check.
+5. Update the product spec or runbook when a product decision changes; then
+   implement the corresponding domain, API, worker, UI and test behavior.
+6. Finish with automated checks plus the relevant end-to-end workflow.
+
+## Environment rule
+
+The server `.env.production` is authoritative for deployment and is never
+committed. Local `.env` may be populated from the existing YYC environment
+only by copying the required connection/bridge values privately; keep the
+standalone schema and storage root. Use `AI_PROVIDER=mock` only for a local
+deterministic dry run, or `AI_PROVIDER=openai_oauth_bridge` for real generation.

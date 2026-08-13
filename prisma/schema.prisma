@@ -1,0 +1,283 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  schemas  = ["kdp_image_studio"]
+}
+
+model KdpBook {
+  id                 String               @id @default(uuid())
+  title              String
+  description        String?              @db.Text
+  audience           String?              @db.Text
+  globalDirections   String               @db.Text
+  defaultVariantCount Int                 @default(3)
+  outputProfile      String               @default("clean_line_art")
+  status             String               @default("active")
+  storagePath        String
+  createdAt          DateTime             @default(now())
+  updatedAt          DateTime             @updatedAt
+  lastActivityAt     DateTime             @default(now())
+  subjects           KdpSubject[]
+  imports            KdpImport[]
+  batches            KdpGenerationBatch[]
+  exports            KdpExport[]
+
+  @@index([status, lastActivityAt])
+  @@schema("kdp_image_studio")
+}
+
+model KdpImport {
+  id              String        @id @default(uuid())
+  bookId          String
+  book            KdpBook       @relation(fields: [bookId], references: [id], onDelete: Cascade)
+  mode            String
+  sourceFormat    String
+  sourceText      String        @db.Text
+  detectedDirections String?    @db.Text
+  parseWarnings   Json?
+  parseErrors     Json?
+  createdAt       DateTime      @default(now())
+  subjects        KdpSubject[]
+
+  @@index([bookId, createdAt])
+  @@schema("kdp_image_studio")
+}
+
+model KdpSubject {
+  id                    String              @id @default(uuid())
+  bookId                String
+  book                  KdpBook             @relation(fields: [bookId], references: [id], onDelete: Cascade)
+  importId              String?
+  import                KdpImport?         @relation(fields: [importId], references: [id], onDelete: SetNull)
+  position              Int
+  rawSubject            String              @db.Text
+  normalizedName        String
+  slug                  String
+  constraints           String?             @db.Text
+  variantNotes          String?             @db.Text
+  warnings              Json?
+  status                String              @default("needs_prompt")
+  promptRequestedVariantCount Int           @default(3)
+  promptAvailableAt     DateTime?
+  promptLockedAt        DateTime?
+  promptLockExpiresAt   DateTime?
+  promptWorkerId        String?
+  promptError           String?             @db.Text
+  currentPromptRevisionId String?
+  currentPromptRevision KdpPromptRevision? @relation("CurrentSubjectPrompt", fields: [currentPromptRevisionId], references: [id], onDelete: SetNull)
+  promptRevisions      KdpPromptRevision[] @relation("SubjectPromptRevisions")
+  batchSubjects         KdpBatchSubject[]
+  candidates            KdpCandidate[]
+  finalSelection        KdpFinalSelection?
+  exportItems           KdpExportItem[]
+  createdAt             DateTime            @default(now())
+  updatedAt             DateTime            @updatedAt
+
+  @@unique([bookId, position])
+  @@index([bookId, status, position])
+  @@schema("kdp_image_studio")
+}
+
+model KdpPromptRevision {
+  id                 String              @id @default(uuid())
+  subjectId          String
+  subject            KdpSubject          @relation("SubjectPromptRevisions", fields: [subjectId], references: [id], onDelete: Cascade)
+  revisionNumber     Int
+  sourceRawSubject   String              @db.Text
+  sourceDirections   String              @db.Text
+  canonicalPrompt    String              @db.Text
+  variantCount       Int
+  preparationMethod  String              @default("deterministic")
+  status             String              @default("draft")
+  approvedAt         DateTime?
+  createdAt          DateTime            @default(now())
+  variants           KdpPromptVariant[]
+  batchSubjects      KdpBatchSubject[]
+  candidates         KdpCandidate[]
+  currentForSubjects KdpSubject[]        @relation("CurrentSubjectPrompt")
+
+  @@unique([subjectId, revisionNumber])
+  @@index([subjectId, createdAt])
+  @@schema("kdp_image_studio")
+}
+
+model KdpPromptVariant {
+  id               String             @id @default(uuid())
+  promptRevisionId String
+  promptRevision   KdpPromptRevision  @relation(fields: [promptRevisionId], references: [id], onDelete: Cascade)
+  variantNumber    Int
+  prompt           String             @db.Text
+  createdAt        DateTime           @default(now())
+
+  @@unique([promptRevisionId, variantNumber])
+  @@schema("kdp_image_studio")
+}
+
+model KdpGenerationBatch {
+  id                String           @id @default(uuid())
+  bookId            String
+  book              KdpBook          @relation(fields: [bookId], references: [id], onDelete: Cascade)
+  name              String
+  status            String           @default("queued")
+  variantCount      Int
+  provider          String?
+  model             String?
+  quality           String?
+  subjectCount      Int              @default(0)
+  candidateCount    Int              @default(0)
+  completedCount    Int              @default(0)
+  failedCount       Int              @default(0)
+  errorMessage      String?          @db.Text
+  startedAt         DateTime?
+  completedAt       DateTime?
+  pausedAt          DateTime?
+  createdAt         DateTime         @default(now())
+  updatedAt         DateTime         @updatedAt
+  subjects          KdpBatchSubject[]
+  candidates        KdpCandidate[]
+
+  @@index([bookId, createdAt])
+  @@index([status, createdAt])
+  @@schema("kdp_image_studio")
+}
+
+model KdpBatchSubject {
+  id                 String             @id @default(uuid())
+  batchId            String
+  batch              KdpGenerationBatch @relation(fields: [batchId], references: [id], onDelete: Cascade)
+  subjectId          String
+  subject            KdpSubject         @relation(fields: [subjectId], references: [id], onDelete: Cascade)
+  promptRevisionId   String
+  promptRevision     KdpPromptRevision  @relation(fields: [promptRevisionId], references: [id], onDelete: Restrict)
+  variantCount       Int
+  status             String             @default("queued")
+  completedCount     Int                @default(0)
+  failedCount        Int                @default(0)
+  createdAt          DateTime           @default(now())
+  updatedAt          DateTime           @updatedAt
+  candidates         KdpCandidate[]
+
+  @@unique([batchId, subjectId])
+  @@index([subjectId, createdAt])
+  @@schema("kdp_image_studio")
+}
+
+model KdpCandidate {
+  id                String             @id @default(uuid())
+  subjectId         String
+  subject           KdpSubject         @relation(fields: [subjectId], references: [id], onDelete: Cascade)
+  batchId           String
+  batch             KdpGenerationBatch @relation(fields: [batchId], references: [id], onDelete: Cascade)
+  batchSubjectId    String
+  batchSubject      KdpBatchSubject    @relation(fields: [batchSubjectId], references: [id], onDelete: Cascade)
+  promptRevisionId  String
+  promptRevision    KdpPromptRevision  @relation(fields: [promptRevisionId], references: [id], onDelete: Restrict)
+  variantNumber     Int
+  promptUsed        String             @db.Text
+  status            String             @default("queued")
+  outputPath        String?
+  normalizedPath    String?
+  contentType       String?
+  width             Int?
+  height            Int?
+  bytes             Int?
+  provider          String?
+  model             String?
+  errorMessage      String?            @db.Text
+  attemptCount      Int                @default(0)
+  availableAt       DateTime           @default(now())
+  lockedAt          DateTime?
+  lockExpiresAt     DateTime?
+  workerId          String?
+  createdAt         DateTime           @default(now())
+  updatedAt         DateTime           @updatedAt
+  attempts          KdpGenerationAttempt[]
+  finalSelection    KdpFinalSelection?
+  exportItems       KdpExportItem[]
+
+  @@unique([batchSubjectId, variantNumber])
+  @@index([subjectId, createdAt])
+  @@index([batchId, status, availableAt])
+  @@schema("kdp_image_studio")
+}
+
+model KdpGenerationAttempt {
+  id           String        @id @default(uuid())
+  candidateId  String
+  candidate    KdpCandidate  @relation(fields: [candidateId], references: [id], onDelete: Cascade)
+  attemptNumber Int
+  provider     String?
+  model        String?
+  status       String        @default("running")
+  outputPath   String?
+  contentType  String?
+  width        Int?
+  height       Int?
+  bytes        Int?
+  requestId    String?
+  errorMessage String?       @db.Text
+  startedAt    DateTime      @default(now())
+  finishedAt   DateTime?
+  createdAt    DateTime      @default(now())
+
+  @@unique([candidateId, attemptNumber])
+  @@index([candidateId, createdAt])
+  @@schema("kdp_image_studio")
+}
+
+model KdpFinalSelection {
+  id         String       @id @default(uuid())
+  subjectId  String       @unique
+  subject    KdpSubject   @relation(fields: [subjectId], references: [id], onDelete: Cascade)
+  candidateId String      @unique
+  candidate  KdpCandidate @relation(fields: [candidateId], references: [id], onDelete: Cascade)
+  createdAt  DateTime     @default(now())
+  updatedAt  DateTime     @updatedAt
+
+  @@schema("kdp_image_studio")
+}
+
+model KdpExport {
+  id             String          @id @default(uuid())
+  bookId         String
+  book           KdpBook         @relation(fields: [bookId], references: [id], onDelete: Cascade)
+  version        Int
+  status         String          @default("completed")
+  profile        String          @default("clean_line_art")
+  archivePath    String
+  manifest       Json
+  includedCount  Int
+  missingCount   Int
+  bytes          Int
+  createdAt      DateTime        @default(now())
+  items          KdpExportItem[]
+
+  @@unique([bookId, version])
+  @@index([bookId, createdAt])
+  @@schema("kdp_image_studio")
+}
+
+model KdpExportItem {
+  id          String       @id @default(uuid())
+  exportId    String
+  export      KdpExport    @relation(fields: [exportId], references: [id], onDelete: Cascade)
+  subjectId   String
+  subject     KdpSubject   @relation(fields: [subjectId], references: [id], onDelete: Restrict)
+  candidateId String
+  candidate   KdpCandidate @relation(fields: [candidateId], references: [id], onDelete: Restrict)
+  position    Int
+  subjectName String
+  slug        String
+  fileName    String
+  prompt      String       @db.Text
+  width       Int
+  height      Int
+  createdAt   DateTime     @default(now())
+
+  @@unique([exportId, subjectId])
+  @@index([subjectId, createdAt])
+  @@schema("kdp_image_studio")
+}
