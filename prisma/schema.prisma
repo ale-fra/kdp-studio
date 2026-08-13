@@ -12,6 +12,9 @@ model KdpBook {
   title              String
   description        String?              @db.Text
   audience           String?              @db.Text
+  brandId            String?
+  brand              KdpBrand?            @relation(fields: [brandId], references: [id], onDelete: SetNull)
+  brandOverride      String?              @db.Text
   globalDirections   String               @db.Text
   defaultVariantCount Int                 @default(3)
   outputProfile      String               @default("clean_line_art")
@@ -25,7 +28,21 @@ model KdpBook {
   batches            KdpGenerationBatch[]
   exports            KdpExport[]
 
+  @@index([brandId])
   @@index([status, lastActivityAt])
+  @@schema("kdp_image_studio")
+}
+
+model KdpBrand {
+  id                String    @id @default(uuid())
+  name              String    @unique
+  description       String?   @db.Text
+  artDirectorPrompt String    @db.Text
+  createdAt         DateTime  @default(now())
+  updatedAt         DateTime  @updatedAt
+  books             KdpBook[]
+
+  @@index([createdAt])
   @@schema("kdp_image_studio")
 }
 
@@ -90,6 +107,7 @@ model KdpPromptRevision {
   sourceDirections   String              @db.Text
   canonicalPrompt    String              @db.Text
   variantCount       Int
+  variantFormat      String              @default("delta")
   preparationMethod  String              @default("deterministic")
   status             String              @default("draft")
   approvedAt         DateTime?
@@ -192,15 +210,24 @@ model KdpCandidate {
   lockedAt          DateTime?
   lockExpiresAt     DateTime?
   workerId          String?
+  vectorizationInputPath String?
+  vectorizationAttemptCount Int         @default(0)
+  vectorizationAvailableAt DateTime?
+  vectorizationLockedAt DateTime?
+  vectorizationLockExpiresAt DateTime?
+  vectorizationWorkerId String?
+  vectorizationError String?            @db.Text
   createdAt         DateTime           @default(now())
   updatedAt         DateTime           @updatedAt
   attempts          KdpGenerationAttempt[]
+  vectorizationAttempts KdpVectorizationAttempt[]
   finalSelection    KdpFinalSelection?
   exportItems       KdpExportItem[]
 
   @@unique([batchSubjectId, variantNumber])
   @@index([subjectId, createdAt])
   @@index([batchId, status, availableAt])
+  @@index([status, vectorizationAvailableAt])
   @@schema("kdp_image_studio")
 }
 
@@ -222,6 +249,30 @@ model KdpGenerationAttempt {
   startedAt    DateTime      @default(now())
   finishedAt   DateTime?
   createdAt    DateTime      @default(now())
+
+  @@unique([candidateId, attemptNumber])
+  @@index([candidateId, createdAt])
+  @@schema("kdp_image_studio")
+}
+
+model KdpVectorizationAttempt {
+  id            String        @id @default(uuid())
+  candidateId   String
+  candidate     KdpCandidate  @relation(fields: [candidateId], references: [id], onDelete: Cascade)
+  attemptNumber Int
+  service       String?
+  status        String        @default("running")
+  inputPath     String
+  outputPath    String?
+  contentType   String?
+  width         Int?
+  height        Int?
+  bytes         Int?
+  requestId     String?
+  errorMessage  String?       @db.Text
+  startedAt     DateTime      @default(now())
+  finishedAt    DateTime?
+  createdAt     DateTime      @default(now())
 
   @@unique([candidateId, attemptNumber])
   @@index([candidateId, createdAt])
