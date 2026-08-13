@@ -1,29 +1,76 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
-import fs from 'node:fs/promises';
-import path from 'node:path';
 import test from 'node:test';
-import { STORAGE_ROOT } from './config';
-import { bookStoragePath, fileExists, removeStoragePath, writeStorageFile } from './storage';
+import { bookStoragePath, fileExists, joinStorageKey, removeStoragePrefix, setStorageBackendForTests, type StorageBackend, writeStorageFile } from './storage';
 
-const bookId = `storage-test-${randomUUID()}`;
-const bookPath = bookStoragePath(bookId);
+class MemoryStorage implements StorageBackend {
+  objects = new Map<string, { buffer: Buffer; contentType?: string }>();
 
-test('removes the complete book asset tree, including generated images and exports', async () => {
-  await writeStorageFile(path.join(bookPath, 'imports', 'source.csv'), 'subject');
-  await writeStorageFile(path.join(bookPath, 'batches', 'batch-1', 'candidates', 'candidate-1', 'original.png'), Buffer.from('original'));
-  await writeStorageFile(path.join(bookPath, 'batches', 'batch-1', 'candidates', 'candidate-1', 'normalized-1.png'), Buffer.from('normalized'));
-  await writeStorageFile(path.join(bookPath, 'exports', 'book-v1.zip'), Buffer.from('zip'));
+  async ensureBucket() {}
 
-  await removeStoragePath(bookPath);
+  async put(key: string, contents: Uint8Array | string, contentType?: string) {
+    this.objects.set(key, { buffer: Buffer.from(contents), contentType });
+  }
 
-  assert.equal(await fileExists(bookPath), false);
+  async get(key: string) {
+    const object = this.objects.get(key);
+    if (!object) throw new Error('NoSuchKey');
+    return { buffer: Buffer.from(object.buffer), contentType: object.contentType, contentLength: object.buffer.length };
+  }
+
+  async head(key: string) {
+    const object = this.objects.get(key);
+    if (!object) throw new Error('NotFound');
+    return { contentType: object.contentType, contentLength: object.buffer.length };
+  }
+
+  async removeObject(key: string) {
+    this.objects.delete(key);
+  }
+
+  async removePrefix(prefix: string) {
+    for (const key of this.objects.keys()) {
+      if (key.startsWith(`${prefix}/`)) this.objects.delete(key);
+    }
+  }
+}
+
+const storage = new MemoryStorage();
+setStorageBackendForTests(storage);
+
+test('writes, reads and removes a complete book object prefix', async () => {
+  const bookPath = bookStoragePath(`storage-test-${randomUUID()}`);
+  const sourceKey = joinStorageKey(bookPath, 'imports', 'source.csv');
+  const imageKey = joinStorageKey(bookPath, 'batches', 'batch-1', 'candidates', 'candidate-1', 'normalized.svg');
+  const exportKey = joinStorageKey(bookPath, 'exports', 'book-v1.zip');
+
+  await writeStorageFile(sourceKey, 'subject', 'text/csv');
+  await writeStorageFile(imageKey, Buffer.from('<svg></svg>'), 'image/svg+xml');
+  await writeStorageFile(exportKey, Buffer.from('zip'), 'application/zip');
+
+  assert.equal(await fileExists(imageKey), true);
+  await removeStoragePrefix(bookPath);
+  assert.equal(await fileExists(sourceKey), false);
+  assert.equal(await fileExists(imageKey), false);
+  assert.equal(await fileExists(exportKey), false);
 });
 
-test('refuses to remove a path outside the configured storage root', async () => {
-  await assert.rejects(removeStoragePath(path.join(STORAGE_ROOT, '..', 'outside-book')), /outside the configured root/);
+test('removes only the requested prefix and rejects unsafe prefixes', async () => {
+  const firstBook = bookStoragePath(`storage-test-${randomUUID()}`);
+  const secondBook = bookStoragePath(`storage-test-${randomUUID()}`);
+  const firstKey = joinStorageKey(firstBook, 'asset.svg');
+  const secondKey = joinStorageKey(secondBook, 'asset.svg');
+  await writeStorageFile(firstKey, 'first');
+  await writeStorageFile(secondKey, 'second');
+
+  await removeStoragePrefix(firstBook);
+  assert.equal(await fileExists(firstKey), false);
+  assert.equal(await fileExists(secondKey), true);
+  await assert.rejects(removeStoragePrefix('outside-prefix'), /outside the configured application prefix/);
+
+  await removeStoragePrefix(secondBook);
 });
 
-test.after(async () => {
-  await fs.rm(bookPath, { recursive: true, force: true });
+test.after(() => {
+  setStorageBackendForTests(null);
 });

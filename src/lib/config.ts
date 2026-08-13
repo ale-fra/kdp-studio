@@ -1,18 +1,17 @@
-import path from 'node:path';
-
-export const STORAGE_ROOT = process.env.KDP_STORAGE_ROOT || path.join(process.cwd(), 'storage');
-
 export const WORKER_ID = process.env.WORKER_ID || `kdp-worker-${process.pid}`;
 export const WORKER_POLL_MS = positiveInteger(process.env.WORKER_POLL_MS, 1500);
-export const PROMPT_PREPARATION_CONCURRENCY = positiveInteger(process.env.PROMPT_PREPARATION_CONCURRENCY, 3);
 export const MIN_VARIANTS = 1;
 export const MAX_VARIANTS = 5;
 export const DEFAULT_VARIANTS = 3;
 export const MAX_AUTO_ATTEMPTS = 3;
+export const MAX_VECTORIZATION_ATTEMPTS = positiveInteger(process.env.SVG_TRACE_MAX_ATTEMPTS, MAX_AUTO_ATTEMPTS);
 export const GENERATION_CONCURRENCY = positiveInteger(
   process.env.GENERATION_CONCURRENCY || process.env.OPENAI_OAUTH_IMAGE_CONCURRENCY,
   5,
 );
+export const SVG_TRACE_CONCURRENCY = positiveInteger(process.env.SVG_TRACE_CONCURRENCY, 2);
+export const SVG_TRACE_TIMEOUT_MS = positiveInteger(process.env.SVG_TRACE_TIMEOUT_MS, 120_000);
+export const STORAGE_PREFIX = (process.env.KDP_STORAGE_PREFIX || 'kdp-image-studio').replace(/^\/+|\/+$/g, '') || 'kdp-image-studio';
 export const KDP_WIDTH = 2550;
 export const KDP_HEIGHT = 3300;
 

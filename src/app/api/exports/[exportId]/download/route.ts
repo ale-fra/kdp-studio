@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server';
-import fs from 'node:fs/promises';
 import { prisma } from '@/lib/prisma';
+import { readStorageFile } from '@/lib/storage';
 
 export const runtime = 'nodejs';
 
@@ -9,7 +9,7 @@ export async function GET(_request: Request, { params }: { params: Promise<{ exp
   const record = await prisma.kdpExport.findUnique({ where: { id: exportId } });
   if (!record) return NextResponse.json({ error: 'Export not found.' }, { status: 404 });
   try {
-    const buffer = await fs.readFile(record.archivePath);
+    const buffer = await readStorageFile(record.archivePath);
     return new Response(new Uint8Array(buffer), {
       headers: {
         'Content-Type': 'application/zip',

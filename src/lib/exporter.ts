@@ -1,10 +1,8 @@
-import fs from 'node:fs/promises';
-import path from 'node:path';
 import sharp from 'sharp';
 import { zipSync } from 'fflate';
 import { prisma } from './prisma';
 import { KDP_HEIGHT, KDP_WIDTH } from './config';
-import { exportStoragePath, removeStoragePath, safeDownloadName, writeStorageFile } from './storage';
+import { exportStoragePath, joinStorageKey, readStorageFile, removeStorageObject, safeDownloadName, writeStorageFile } from './storage';
 
 type ManifestEntry = {
   position: number;
@@ -13,6 +11,7 @@ type ManifestEntry = {
   candidateId: string;
   batchId: string;
   fileName: string;
+  format: 'svg';
   prompt: string;
   width: number;
   height: number;
@@ -22,6 +21,7 @@ export async function createBookExport(bookId: string, profile = 'clean_line_art
   const book = await prisma.kdpBook.findUnique({
     where: { id: bookId },
     include: {
+      brand: { select: { id: true, name: true, artDirectorPrompt: true } },
       subjects: {
         orderBy: { position: 'asc' },
         include: { finalSelection: { include: { candidate: true } } },
@@ -38,9 +38,9 @@ export async function createBookExport(bookId: string, profile = 'clean_line_art
   for (const subject of book.subjects) {
     const candidate = subject.finalSelection?.candidate;
     if (!candidate?.normalizedPath || candidate.status !== 'succeeded') continue;
-    const bytes = await fs.readFile(candidate.normalizedPath);
+    const bytes = await readStorageFile(candidate.normalizedPath);
     const metadata = await sharp(bytes).metadata();
-    const fileName = 'final.png';
+    const fileName = 'final.svg';
     entries.push({
       path: `${String(subject.position).padStart(3, '0')}-${safeDownloadName(subject.slug)}/${fileName}`,
       bytes,
@@ -53,6 +53,7 @@ export async function createBookExport(bookId: string, profile = 'clean_line_art
         candidateId: candidate.id,
         batchId: candidate.batchId,
         fileName,
+        format: 'svg',
         prompt: candidate.promptUsed,
         width: metadata.width || KDP_WIDTH,
         height: metadata.height || KDP_HEIGHT,
@@ -68,6 +69,8 @@ export async function createBookExport(bookId: string, profile = 'clean_line_art
     version,
     bookId,
     bookTitle: book.title,
+    brand: book.brand ? { id: book.brand.id, name: book.brand.name } : null,
+    brandOverride: book.brandOverride,
     generatedAt: new Date().toISOString(),
     profile,
     includedCount: entries.length,
@@ -89,11 +92,18 @@ export async function createBookExport(bookId: string, profile = 'clean_line_art
   archiveEntries['_metadata/manifest.json'] = Buffer.from(JSON.stringify(manifest, null, 2));
   archiveEntries['_metadata/prompts.json'] = Buffer.from(JSON.stringify(prompts, null, 2));
   archiveEntries['_metadata/sources.json'] = Buffer.from(JSON.stringify(sources, null, 2));
-  archiveEntries['_metadata/book.json'] = Buffer.from(JSON.stringify({ id: book.id, title: book.title, description: book.description, audience: book.audience, globalDirections: book.globalDirections, profile }, null, 2));
+  archiveEntries['_metadata/book.json'] = Buffer.from(JSON.stringify({
+    id: book.id,
+    title: book.title,
+    audience: book.audience,
+    brand: book.brand,
+    brandOverride: book.brandOverride,
+    profile,
+  }, null, 2));
   const archive = Buffer.from(zipSync(archiveEntries, { level: 6 }));
-  const archivePath = path.join(exportStoragePath(bookId), `${root}-v${version}.zip`);
+  const archivePath = joinStorageKey(exportStoragePath(bookId), `${root}-v${version}.zip`);
   try {
-    await writeStorageFile(archivePath, archive);
+    await writeStorageFile(archivePath, archive, 'application/zip');
     const currentBook = await prisma.kdpBook.findUnique({ where: { id: bookId }, select: { status: true } });
     if (!currentBook || currentBook.status !== 'active') throw new Error('Book deletion started before the export could be saved.');
 
@@ -108,7 +118,7 @@ export async function createBookExport(bookId: string, profile = 'clean_line_art
     return record;
   } catch (error) {
     const currentBook = await prisma.kdpBook.findUnique({ where: { id: bookId }, select: { status: true } }).catch(() => null);
-    if (!currentBook || currentBook.status !== 'active') await removeStoragePath(archivePath).catch(() => undefined);
+    if (!currentBook || currentBook.status !== 'active') await removeStorageObject(archivePath).catch(() => undefined);
     throw error;
   }
 }

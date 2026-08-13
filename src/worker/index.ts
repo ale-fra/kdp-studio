@@ -1,22 +1,70 @@
 import 'dotenv/config';
 import { WORKER_POLL_MS } from '@/lib/config';
 import { processQueuedPrompts } from '@/lib/prompt-service';
-import { processQueuedAutomaticGenerations, processQueuedCandidates } from '@/lib/generation-service';
+import { getOldestPendingSubject, processQueuedAutomaticGenerations, processQueuedCandidatesForSubject } from '@/lib/generation-service';
+import { processQueuedVectorizations } from '@/lib/vectorization-service';
+import { ensureStorage } from '@/lib/storage';
 
 const sleep = (milliseconds: number) => new Promise((resolve) => setTimeout(resolve, milliseconds));
 let stopping = false;
+let vectorizationInFlight: Promise<number> | null = null;
 
 process.on('SIGTERM', () => { stopping = true; });
 process.on('SIGINT', () => { stopping = true; });
 
+const emptyAutomaticGenerations = () => ({ batchCount: 0, queuedSubjectCount: 0, attemptedSubjectCount: 0 });
+
+function kickVectorizationWork() {
+  if (vectorizationInFlight) return;
+  vectorizationInFlight = processQueuedVectorizations()
+    .catch((error) => {
+      console.error('KDP vectorization queue failed:', error instanceof Error ? error.message : error);
+      return 0;
+    })
+    .finally(() => { vectorizationInFlight = null; });
+}
+
+async function processPendingSubject(subjectId: string) {
+  // Keep image generation subject-scoped. SVG conversion is deliberately
+  // independent and is kicked off by the background queue below.
+  const candidates = await processQueuedCandidatesForSubject(subjectId);
+  return { candidates };
+}
+
 export async function processQueueOnce() {
+  // SVG conversion is independent from the subject gate and must not delay
+  // prompt preparation or image generation for the next subject.
+  kickVectorizationWork();
+
+  // A subject with pending image-generation candidates owns the worker until
+  // those image calls and their retries are complete.
+  let subjectId = await getOldestPendingSubject();
+  if (subjectId) {
+    const work = await processPendingSubject(subjectId);
+    return { prompts: 0, automaticGenerations: emptyAutomaticGenerations(), ...work, vectorizations: 0 };
+  }
+
+  // Recover a prepared subject before preparing another prompt.
+  let automaticGenerations = await processQueuedAutomaticGenerations();
+  if (automaticGenerations.attemptedSubjectCount > 0) {
+    subjectId = await getOldestPendingSubject();
+    const work = subjectId ? await processPendingSubject(subjectId) : { candidates: 0 };
+    return { prompts: 0, automaticGenerations, ...work, vectorizations: 0 };
+  }
+
+  // Exactly one prompt is prepared. If it succeeds, immediately move that
+  // same subject into automatic generation before the next prompt is claimed.
   const prompts = await processQueuedPrompts();
-  const automaticGenerations = await processQueuedAutomaticGenerations();
-  const candidates = await processQueuedCandidates();
-  return { prompts, automaticGenerations, candidates };
+  if (!prompts) return { prompts, automaticGenerations, candidates: 0, vectorizations: 0 };
+
+  automaticGenerations = await processQueuedAutomaticGenerations();
+  subjectId = await getOldestPendingSubject();
+  const work = subjectId ? await processPendingSubject(subjectId) : { candidates: 0 };
+  return { prompts, automaticGenerations, ...work, vectorizations: 0 };
 }
 
 async function main() {
+  await ensureStorage();
   while (!stopping) {
     try {
       await processQueueOnce();
@@ -28,4 +76,7 @@ async function main() {
   process.exit(0);
 }
 
-if (process.argv[1]?.endsWith('src/worker/index.ts')) void main();
+if (process.argv[1]?.endsWith('src/worker/index.ts')) void main().catch((error) => {
+  console.error('KDP worker startup failed:', error instanceof Error ? error.message : error);
+  process.exit(1);
+});

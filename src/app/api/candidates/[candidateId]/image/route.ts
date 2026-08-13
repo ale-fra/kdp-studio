@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server';
-import fs from 'node:fs/promises';
 import { prisma } from '@/lib/prisma';
+import { readStorageObject } from '@/lib/storage';
 
 export const runtime = 'nodejs';
 
@@ -13,14 +13,15 @@ function contentType(path: string | null) {
 
 export async function GET(_request: Request, { params }: { params: Promise<{ candidateId: string }> }) {
   const { candidateId } = await params;
-  const candidate = await prisma.kdpCandidate.findUnique({ where: { id: candidateId }, select: { normalizedPath: true, outputPath: true } });
+  const candidate = await prisma.kdpCandidate.findUnique({ where: { id: candidateId }, select: { normalizedPath: true, contentType: true } });
   if (!candidate) return NextResponse.json({ error: 'Candidate not found.' }, { status: 404 });
-  const filePath = candidate.normalizedPath || candidate.outputPath;
-  if (!filePath) return NextResponse.json({ error: 'Image is not available.' }, { status: 404 });
+  const objectKey = candidate.normalizedPath;
+  if (!objectKey) return NextResponse.json({ error: 'Image is not available.' }, { status: 404 });
   try {
-    const buffer = await fs.readFile(filePath);
-    return new Response(new Uint8Array(buffer), { headers: { 'Content-Type': contentType(filePath), 'Cache-Control': 'no-store' } });
+    const object = await readStorageObject(objectKey);
+    const buffer = object.buffer;
+    return new Response(new Uint8Array(buffer), { headers: { 'Content-Type': candidate.contentType || object.contentType || contentType(objectKey), 'Content-Length': String(buffer.length), 'Cache-Control': 'no-store' } });
   } catch {
-    return NextResponse.json({ error: 'Image file is missing.' }, { status: 404 });
+    return NextResponse.json({ error: 'Image object is missing.' }, { status: 404 });
   }
 }
