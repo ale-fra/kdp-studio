@@ -17,28 +17,82 @@ Node worker ────────────────┘
   ├─ parser and prompt preparation
   ├─ OpenAI OAuth bridge on loopback only
   ├─ image normalization with Sharp
+  ├─ temporary raster staging in MinIO
+  ├─ SVG tracing through the server-side tracer service
+  ├─ permanent SVG storage in MinIO
   └─ ZIP export
 ```
 
-The database stores workflow state and metadata. Original model files,
-normalized PNGs and exports live below `KDP_STORAGE_ROOT`. The browser never
-calls the OAuth bridge directly.
+The database stores workflow state and metadata. MinIO is the only application
+object store. Raster output is staged temporarily under `staging/<book-id>` so
+the separate SVG queue can resume after a worker restart; the staging object is
+deleted after the SVG is committed. Permanent candidate assets are SVGs under
+the Book prefix, and exports are ZIP objects in the same private bucket. The
+browser never calls the OAuth bridge, tracer service or MinIO directly.
+
+The S3 client is configured server-side through `KDP_STORAGE_*`. The bucket is
+pre-provisioned and not created by the application. A lifecycle rule should
+expire orphaned `staging/` objects after the configured operational window.
+
+Raster-to-SVG conversion is isolated behind `ImageVectorizer`. The current
+implementation is an HTTP adapter for `SVG_TRACE_ENDPOINT`; it sends the PNG
+as the `image` multipart field and the tracer options as the `options` JSON
+field. A successful response must be `image/svg+xml` and is validated before
+being stored. Conversion has its own queue, lease, retry count and
+`KdpVectorizationAttempt` history.
+
+Brand profiles are stored in the same dedicated schema. A Book may select one
+reusable brand art-direction profile and keep a book-specific override. Prompt
+revisions snapshot the effective brand, override, book title and subject
+catalog context so later profile or subject-list edits do not rewrite
+historical work. Book-level visual direction is inferred during prompt
+preparation rather than entered as a separate manual field.
+
+The prompt-preparation JSON contract is owned by the server-side system
+instructions and is appended after the brand profile data. Brand text, book
+overrides and subject input are treated as reference data and cannot redefine
+the response shape. The adapter also rejects unexpected top-level output keys
+before a revision is saved.
+
+Prompt revisions keep the canonical prompt separate from composition-only
+variant instructions. A server-side prompt compiler combines them into the
+complete prompt stored in each immutable candidate `promptUsed` snapshot. The
+revision records a `delta` or `full` variant format so historical deterministic,
+LLM and Generate-more revisions can be replayed without guessing. The image
+provider is never called with an uncompiled delta.
+
+New-book onboarding analyzes source text through a server-side preview route
+before a Book exists. Free-form input may be normalized by the AI adapter into
+title, detected directions and subject rows. The browser presents that draft
+for review; confirming it uses one transaction to create the Book, preserve the
+original Import, create Subjects and queue their prompt preparation. Abandoning
+the analysis therefore does not leave a partial Book.
 
 Whole-book deletion first quiesces the book, removes its related workflow
-records in a transaction, and then removes the complete book directory under
-`KDP_STORAGE_ROOT`. Workers do not claim work for a book marked for deletion,
-and asset cleanup errors are surfaced instead of being silently ignored.
+records in a transaction, and then removes both the permanent Book prefix and
+the matching MinIO staging prefix. Workers do not claim work for a book marked
+for deletion, and asset cleanup errors are surfaced instead of being silently
+ignored.
 
 The worker claims prompt work and image candidates with short leases. Imported
-subjects enter the prompt queue as part of the import transaction. Once a
-prompt revision is prepared, the worker moves that subject into a separate
-automatic-generation queue and reuses the normal generation-batch action.
-Automatic generation claims are short-lived and recoverable, so a worker
-restart cannot leave a subject between prompt preparation and image
-generation. The worker processes up to `GENERATION_CONCURRENCY` candidates in
-parallel (default 5), and each candidate gets two automatic retries after its
-first attempt. Every generation action creates new candidate history; it never
-replaces an earlier candidate.
+subjects enter the prompt queue as part of the import transaction. Prompt
+preparation is strictly serial: one subject is prepared at a time. Once its
+prompt revision is prepared, the worker moves that same subject into a
+separate automatic-generation queue and reuses the normal generation-batch
+action. Automatic generation claims are short-lived and recoverable, so a
+worker restart cannot leave a subject between prompt preparation and image
+generation.
+
+The worker keeps a subject-level gate for image generation. It processes up to
+`GENERATION_CONCURRENCY` candidates in parallel (default 5) only for the
+current subject. A newer subject cannot enter prompt preparation until all
+image-generation calls and their retries for the current subject have either
+succeeded or reached a terminal failure. SVG conversion is a separate
+background queue: it may process staged candidates from any completed subject
+without blocking prompt preparation or image generation for the next subject.
+Generation and SVG conversion have independent retry and lease state. Every
+generation action creates new candidate history; it never replaces an earlier
+candidate.
 
 The review gallery's Generate more chat is handled by a server-side Next.js
 route. It sends the current candidate prompt and the bounded conversation to

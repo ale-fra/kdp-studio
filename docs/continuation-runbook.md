@@ -20,8 +20,10 @@ exports. Do not modify or reuse YYC Studio code or tables.
 - Next.js web app plus separate Node worker.
 - PostgreSQL on PVE, dedicated `kdp_image_studio` schema.
 - Server-side local OpenAI OAuth bridge adapter; never expose it to the browser.
-- Local storage for original files, normalized PNGs and ZIP snapshots.
+- Private MinIO object storage for permanent SVGs and ZIP snapshots, with
+  temporary raster objects under the `staging/` prefix.
 - 1–5 variants per generation, configurable per action.
+- Reusable brand/author style profiles with optional book-specific overrides.
 - One final selection per subject; previous candidates remain available.
 - Partial, versioned exports are allowed at any time and never overwrite an
   earlier export.
@@ -45,5 +47,6 @@ exports. Do not modify or reuse YYC Studio code or tables.
 The server `.env.production` is authoritative for deployment and is never
 committed. Local `.env` may be populated from the existing YYC environment
 only by copying the required connection/bridge values privately; keep the
-standalone schema and storage root. Use `AI_PROVIDER=mock` only for a local
-deterministic dry run, or `AI_PROVIDER=openai_oauth_bridge` for real generation.
+standalone schema and MinIO credentials. Use `AI_PROVIDER=mock` only for a
+local deterministic dry run, or `AI_PROVIDER=openai_oauth_bridge` for real
+generation. Configure the server-side `SVG_TRACE_ENDPOINT` as well.

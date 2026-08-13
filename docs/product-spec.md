@@ -11,8 +11,8 @@ particular, the product must not be organized around a fixed 40-subject run.
 KDP Image Variant Studio is a private, single-user production workspace for
 creating and curating the image set of a coloring book.
 
-The publisher starts from a book idea, general art directions and a list of
-subjects. The product prepares prompts, generates image candidates, preserves
+The publisher starts from a book idea and a list of subjects. The product
+infers shared book direction from the title and subject catalog, prepares prompts, generates image candidates, preserves
 all history, lets the publisher choose exactly one final image per subject,
 and produces versioned exports at any point in the life of the book.
 
@@ -64,7 +64,9 @@ implementation details.
 15. The product is independent from YYC Studio. No YYC tables, workflows,
     Etsy integration, ProductJob or shared application code may be used.
 16. PostgreSQL remains the source of truth for book workflow state and
-    metadata. Heavy files remain in the dedicated project storage.
+    metadata. The canonical candidate asset is an SVG in the private MinIO
+    bucket; a generated raster may exist only temporarily in `staging/` while
+    it is converted and is not retained as a permanent asset.
 17. The OpenAI bridge is server-side and local-only. It is never called by the
     browser.
 
@@ -77,9 +79,10 @@ Represents one coloring book, for example “Easy Fall Coloring Book”.
 It contains:
 
 - title;
-- optional description/theme;
 - audience;
-- general directions;
+- optional reusable brand/author style profile;
+- optional book-specific override of that profile;
+- automatically inferred collection direction from the title and current subject catalog;
 - style rules;
 - output settings;
 - preferred variant count from 1 to 5;
@@ -117,9 +120,9 @@ The prompt set used to generate one or more candidates.
 It contains:
 
 - source subject snapshot;
-- general directions snapshot;
+- inferred book context and effective direction snapshot;
 - canonical prompt;
-- 1–5 variant prompts;
+- 1–5 composition-only variant instructions plus their variant format;
 - preparation method;
 - editor changes;
 - created timestamp.
@@ -152,14 +155,24 @@ It contains:
 - subject;
 - variant number;
 - provider/model;
-- original file;
-- normalized file;
+- generation metadata and attempt history;
+- canonical SVG asset key once conversion succeeds;
 - status;
 - attempt history;
 - error;
 - created timestamp.
 
 Candidates are immutable history. A new generation creates new candidates.
+The immutable `promptUsed` snapshot on each candidate is the complete prompt
+sent to the image provider, compiled from the canonical prompt and its variant
+instruction. Older full-prompt revisions remain replayable.
+
+Raster candidates pass through a user-facing **Converting to SVG** state before
+they become reviewable. The worker stages the normalized PNG in MinIO, sends it
+to the server-side tracer, validates the raw `image/svg+xml` response and then
+stores only the SVG as the permanent candidate asset. Tracer retries and lease
+recovery are independent from image-generation retries; a failed conversion
+does not silently fall back to a raster candidate.
 
 ### Final selection
 
@@ -201,16 +214,47 @@ Each book can be opened directly at its current working state.
 
 ### 5.2 Create a book
 
-The user enters:
+The primary new-book flow starts with one large source editor. The publisher
+can paste free-form AI output, an editorial order, CSV or another mixed source
+without first converting it to a fixed format. The server returns a structured
+interpretation containing:
+
+- detected title;
+- detected book-level directions;
+- ordered subjects;
+- local constraints;
+- variant notes.
+
+The next screen is explicitly labelled as an interpretation. The publisher can
+edit the title and every interpreted row, reorder or remove rows, inspect the
+original source, and confirm only after verifying what the system understood.
+The Book and initial Import are created atomically at confirmation. Abandoning
+the source screen does not create an empty or partial Book.
+
+The review screen also allows the publisher to set:
 
 - book title;
-- theme/description;
-- general directions;
+- brand/author style profile, selected from the configuration section;
+- optional book-specific brand override;
 - audience and style requirements;
 - default variant count from 1 to 5;
 - output profile.
 
 No subject count is required.
+
+An empty Book remains available as a secondary path for publishers who want to
+add subjects later.
+
+Book-level direction is not a manual field. During prompt preparation, the
+server provides the selected book title and the current subject catalog to the
+prompt editor so it can infer a coherent collection direction while keeping
+each requested subject isolated. Adding or editing subjects changes the
+context used by new prompt revisions; historical revisions remain unchanged.
+
+Brand profiles are reusable art-direction records. Editing a profile affects
+new prompt preparation only. A book-specific override is combined with the
+selected profile without changing the profile itself or any historical prompt
+revision.
 
 ### 5.3 Add subjects
 
@@ -241,7 +285,7 @@ It must never silently replace the existing list.
 Before analysis, show:
 
 - source text;
-- detected general directions;
+- additional context detected before the subject list;
 - parsed subjects;
 - positions;
 - local constraints;
@@ -274,12 +318,25 @@ For each subject show in an efficient table/editor:
 - warnings;
 - prompt revision.
 
+Prompt preparation combines the selected brand profile, the book-specific
+override, the book title, the current subject catalog and any additional
+context detected during an import. The effective book context is saved on
+each prompt revision as a snapshot.
+
+The response contract is system-owned and is not editable through brand or
+book text. Prompt preparation returns exactly `subject`,
+`specific_instruction`, `canonical_prompt` and `variants`; user-provided
+directions are reference data and cannot replace that contract. The canonical
+prompt owns shared subject/style/constraint requirements; each variant is a
+composition-only instruction that the server compiles with that canonical
+prompt before image generation.
+
 Actions:
 
 - edit one subject;
 - edit one or more prompts;
 - regenerate prompt proposal;
-- apply general direction changes;
+- refresh prompts after changing the title or subject catalog;
 - approve selected subjects;
 - approve all visible subjects.
 
@@ -470,19 +527,21 @@ The result must feel like a usable production tool:
 
 The application remains standalone:
 
-- separate repository and storage;
+- separate repository and private MinIO object storage;
 - dedicated PostgreSQL schema kdp_image_studio;
 - separate web process and worker;
 - OpenAI OAuth bridge local-only;
 - server-side secrets only;
-- local persistent storage for originals, normalized files and exports;
+- server-side MinIO storage for SVG candidates and exports, with transient
+  raster staging and an external lifecycle cleanup rule;
 - PM2/Caddy deployment on the private PVE environment;
 - no YYC database tables or shared code;
 - no Etsy, ProductJob or Minimax workflow.
 
 The web app is responsible for interaction and state changes. The worker is
-responsible for parsing, prompt preparation, generation, retries,
-normalization and export packaging.
+responsible for parsing, prompt preparation, generation, retries, raster
+staging, SVG vectorization and export packaging. `ImageVectorizer` and
+`ObjectStorage` remain separate server-side adapters.
 
 ## 10. Implementation rules for the next session
 

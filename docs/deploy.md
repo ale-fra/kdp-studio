@@ -15,7 +15,8 @@ cd source
 ```
 
 Create `/opt/kdp-image-variant-studio/.env.production` on the server. Keep the
-database URL, bridge token and storage path in that file; do not commit it.
+database URL, bridge token, MinIO credentials and tracer settings in that file;
+do not commit it.
 Use the existing PVE PostgreSQL endpoint with a role restricted to the
 `kdp_image_studio` schema. The migrations create that schema and only the
 application tables inside it. Do not copy the YYC `.env` wholesale: copy only
@@ -26,6 +27,25 @@ The local OpenAI OAuth bridge should listen on loopback, for example
 `127.0.0.1:10531`. It is not proxied by Caddy. Production should use
 `AI_PROVIDER=openai_oauth_bridge`; `AI_PROVIDER=mock` is only for local
 verification.
+
+Set `OPENAI_OAUTH_REASONING_EFFORT` (for example `medium`) for the server-side
+chat calls used by import normalization, prompt preparation and Generate more.
+This setting is not sent to image generation; image requests use
+`OPENAI_OAUTH_IMAGE_MODEL`, `OPENAI_OAUTH_IMAGE_QUALITY` and
+`OPENAI_OAUTH_IMAGE_SIZE`.
+
+Provision the MinIO bucket named by `KDP_STORAGE_BUCKET` before the first
+release. Keep it private, non-versioned and accessible to the web/worker role
+for `PutObject`, `GetObject`, `HeadObject`, `ListObjectsV2` and deletes. Set
+`KDP_STORAGE_ENDPOINT`, `KDP_STORAGE_REGION`, `KDP_STORAGE_ACCESS_KEY`,
+`KDP_STORAGE_SECRET_KEY` and `KDP_STORAGE_FORCE_PATH_STYLE` in the production
+environment. Add an external lifecycle rule that expires objects below
+`<KDP_STORAGE_PREFIX>/staging/` after 24 hours.
+
+Set `SVG_TRACE_ENDPOINT` to the server-side tracer URL, plus
+`SVG_TRACE_TIMEOUT_MS`, `SVG_TRACE_CONCURRENCY`, `SVG_TRACE_MAX_ATTEMPTS` and
+`SVG_TRACE_OPTIONS_JSON`. The tracer is called only by `kdp-worker`; it is not
+published through Caddy.
 
 ## Release deployment
 

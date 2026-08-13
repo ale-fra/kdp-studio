@@ -16,6 +16,10 @@ npm run db:deploy
 
 Set `DATABASE_URL` in `.env` to a local or development PostgreSQL database
 whose Prisma URL includes `?schema=kdp_image_studio`. Never commit `.env`.
+Before starting the app, provision the private bucket named by
+`KDP_STORAGE_BUCKET`, configure its S3-compatible credentials, and verify that
+the worker can reach `SVG_TRACE_ENDPOINT` (normally `http://tracer.home/trace`).
+The application does not create the bucket.
 
 ## Start the application
 
@@ -29,18 +33,28 @@ npm run local -- --hostname 127.0.0.1 --port 3010
 arguments after `--` to Next.js, strips the inherited `NODE_OPTIONS`, and
 shuts down both child processes when you press Ctrl+C or either process exits.
 Both processes inherit `.env`; the example configuration uses
-`AI_PROVIDER=openai_oauth_bridge`, PostgreSQL and the configured
-`KDP_STORAGE_ROOT` (by default, the writable project-local `.local-storage`).
-For a deterministic mock dry run, use:
+`AI_PROVIDER=openai_oauth_bridge`, PostgreSQL, MinIO and the server-side SVG
+tracer. For a deterministic mock dry run, use:
 
 ```bash
-AI_PROVIDER=mock KDP_STORAGE_ROOT="$PWD/.local-storage" npm run local -- --hostname 127.0.0.1 --port 3010
+AI_PROVIDER=mock npm run local -- --hostname 127.0.0.1 --port 3010
 ```
 
 Open `http://127.0.0.1:3010`. The mock provider is intentional: it exercises
-the full queue, persistence, retry, normalization and export path without
-spending generation credits. The normal local command exercises the real
-bridge configured in `.env`.
+the full queue, persistence, SVG validation and export path without spending
+generation credits. The normal local command exercises the real bridge and
+tracer configured in `.env`. In the real-bridge configuration,
+`OPENAI_OAUTH_REASONING_EFFORT` applies to chat-based prompt work, while
+`OPENAI_OAUTH_IMAGE_QUALITY` applies to the image request itself.
+
+The importer also accepts an editorial-order Markdown/text source. A block such
+as `**1. SUBJECT: One large pumpkin**` followed by `Show only five large
+sections.` becomes one subject with the following line stored as its local
+constraint. Metadata headings are ignored as subjects, and the parser does not
+impose a subject-count limit. If a source uses a less consistent AI-written
+structure, auto-detection marks it for the server-side AI normalizer; the
+resulting rows are explicitly shown as an interpretation and require review
+before import confirmation.
 
 ## Small import sample
 
@@ -58,33 +72,55 @@ position,subject,constraints,variant_notes
 
 ## Manual acceptance path
 
-1. Create a book with general coloring-book directions and a default variant
-   count between 1 and 5.
-2. Open the book, add the CSV, inspect the preview, edit a row, and append it.
-   Confirm that the new subjects enter prompt preparation automatically and
-   then receive queued image generation without separate approval/generation
-   clicks.
-3. Open Prompt studio while the worker runs and inspect the generated prompt
-   revisions. Add another small list later and confirm that only the newly
+1. From the dashboard click **New book**, paste a free-form editorial source
+   or the CSV sample, and click **Analyze source**. Confirm that the next screen
+   clearly labels the result as an interpretation, exposes the detected title,
+   lets you edit/reorder/remove subjects, and shows the original source.
+2. Open Brands, inspect the seeded Emily Cartwright profile, and create or
+   edit another reusable author style. Confirm that its art-direction text is
+   preserved after saving.
+3. On the interpretation screen select a brand and add a book-specific override such as
+   "Prefer centered compositions for this title". Confirm the overview shows
+   both the selected brand and override after confirming the interpretation.
+4. Confirm the interpretation and create the book. Verify that the original
+   source is stored as an import, prompt preparation uses the title, brand and
+   current subject catalog, and the new subjects enter image generation
+   automatically without separate approval/generation clicks. Verify that
+   prompt preparation starts for one subject at a time: the next subject must
+   not enter prompt preparation until the current subject's image candidates
+   and image-generation retries have finished. SVG conversion may continue in
+   the background while the next subject is prepared. With a raster provider,
+   observe the candidate move through **Converting to SVG**; the temporary
+   `staging/<book-id>/.../input.png` object must disappear after a successful
+   conversion and the candidate must expose an SVG image.
+5. Open Prompt studio while the worker runs and inspect the generated prompt
+   for the brand traits and book override. Edit the brand profile and confirm
+   that existing revisions still show the old source directions; re-preparing
+   a subject creates a new revision with the updated profile.
+6. Add another small list later and confirm that only the newly
    imported subjects enter the automatic path.
-4. Open the review gallery, inspect candidate details/lightbox, and select
+7. Open the review gallery, inspect candidate details/lightbox, and select
    exactly one final image per subject. Generating again must leave older
    candidates available.
-5. From a succeeded candidate, click Generate more. In the prompt chat describe
+   Confirm that **Prompt used** contains the shared black-and-white line-art
+   requirements and the selected composition instruction. The variant editor
+   should describe variants as composition instructions, not standalone
+   prompts.
+8. From a succeeded candidate, click Generate more. In the prompt chat describe
    a concrete change, verify that the working prompt is updated, and confirm
    Generate image with this prompt. Verify that a new candidate appears after
    the worker completes, the prompt revision history has a new `chat` revision,
    and the original candidate remains available.
-6. Export before all subjects are complete, then export again after completing
+9. Export before all subjects are complete, then export again after completing
    the remaining subjects. Each export must have a new version and retain the
    earlier ZIP.
-7. Preview the same subject list again and confirm that existing duplicates are
+10. Open the existing book's Subjects tab, preview the same subject list again and confirm that existing duplicates are
    warned about instead of silently replacing anything.
-8. Use the explicit whole-book delete action only with a disposable test book.
+11. Use the explicit whole-book delete action only with a disposable test book.
    The confirmation names the book and warns that subjects, prompt history,
-   original/normalized images and ZIP exports will be removed. After confirming,
-   verify that the book disappears from the dashboard and its entire directory
-   under `KDP_STORAGE_ROOT/books/<book-id>` is gone.
+   SVG assets, temporary staging objects and ZIP exports will be removed. After
+   confirming, verify that the book disappears from the dashboard and both its
+   `books/<book-id>` and `staging/<book-id>` MinIO prefixes are empty.
 
 ## Automated checks
 
