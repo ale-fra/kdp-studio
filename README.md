@@ -20,25 +20,25 @@ npm install
 cp .env.example .env
 npm run db:generate
 npm run db:deploy
-env -u NODE_OPTIONS npm run dev -- --hostname 127.0.0.1 --port 3010
+npm run local -- --hostname 127.0.0.1 --port 3010
 ```
 
-In a second terminal, run the worker:
+`npm run local` starts the web app and worker together, forwards any arguments
+to Next.js, removes the inherited `NODE_OPTIONS`, and stops both processes when
+one exits or you press Ctrl+C. Both processes use the `.env` configuration:
+the example defaults to the OpenAI OAuth bridge, PostgreSQL and the writable
+project-local `.local-storage` directory. Production keeps its own server-side
+storage configuration.
+
+For an explicit deterministic mock dry run, opt in with:
 
 ```bash
-env -u NODE_OPTIONS npm run worker
+AI_PROVIDER=mock KDP_STORAGE_ROOT="$PWD/.local-storage" npm run local -- --hostname 127.0.0.1 --port 3010
 ```
 
-For a deterministic local dry run, use the mock provider and a project-local
-storage directory:
-
-```bash
-AI_PROVIDER=mock KDP_STORAGE_ROOT="$PWD/.local-storage" env -u NODE_OPTIONS npm run dev -- --hostname 127.0.0.1 --port 3010
-AI_PROVIDER=mock KDP_STORAGE_ROOT="$PWD/.local-storage" env -u NODE_OPTIONS npm run worker
-```
-
-For real generation, set `AI_PROVIDER=openai_oauth_bridge` and configure the
-server-side local bridge variables. The browser never calls the bridge.
+For real generation, keep `AI_PROVIDER=openai_oauth_bridge` and configure the
+PostgreSQL URL plus server-side local bridge variables in `.env`. The browser
+never calls the bridge.
 
 ## Input contract
 
@@ -46,7 +46,10 @@ The web UI accepts general directions plus either a CSV or one subject per
 line. CSV headers may include `position`, `subject`, `constraints`, and
 `variant_notes`; `subject` is required. Imports append to the selected book,
 so a book can be built over multiple sessions with any number of subjects.
-Prompt preparation and image generation support 1–5 variants per subject.
+Prompt preparation and the first image generation are queued automatically for
+newly imported subjects, and support 1–5 variants per subject. The Prompt
+studio and Generation tabs remain available for review, retries and explicit
+additional batches.
 
 ## Production shape
 

@@ -1,7 +1,7 @@
 import 'dotenv/config';
 import { WORKER_POLL_MS } from '@/lib/config';
 import { processQueuedPrompts } from '@/lib/prompt-service';
-import { processQueuedCandidates } from '@/lib/generation-service';
+import { processQueuedAutomaticGenerations, processQueuedCandidates } from '@/lib/generation-service';
 
 const sleep = (milliseconds: number) => new Promise((resolve) => setTimeout(resolve, milliseconds));
 let stopping = false;
@@ -11,8 +11,9 @@ process.on('SIGINT', () => { stopping = true; });
 
 export async function processQueueOnce() {
   const prompts = await processQueuedPrompts();
+  const automaticGenerations = await processQueuedAutomaticGenerations();
   const candidates = await processQueuedCandidates();
-  return { prompts, candidates };
+  return { prompts, automaticGenerations, candidates };
 }
 
 async function main() {

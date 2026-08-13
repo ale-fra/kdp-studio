@@ -256,6 +256,12 @@ Deterministic parsing is used first. An LLM fallback may propose a draft for
 ambiguous input, but it must be visibly marked as an interpretation and
 confirmed by the publisher before it changes the book.
 
+After the publisher confirms an import, every newly added subject is queued
+automatically for prompt preparation. When a prompt is prepared successfully,
+the same subject is automatically queued for its first image generation. A
+later import follows the same path for only its new subjects; existing
+subjects are not silently regenerated.
+
 ### 5.5 Prompt preparation and review
 
 For each subject show in an efficient table/editor:
@@ -277,12 +283,18 @@ Actions:
 - approve selected subjects;
 - approve all visible subjects.
 
+Prompt preparation for newly imported subjects does not require a separate
+approval or generation click. The generated revision remains visible and
+editable here while the first image generation is queued automatically.
+
 No raw browser dialogs or long unstructured stacks of textareas. The UI must
 support scanning many subjects efficiently.
 
 ### 5.6 Generation
 
-The publisher chooses:
+For the initial pass, image generation is queued automatically for every
+subject whose prompt preparation succeeds. The publisher can still choose for
+an additional generation batch:
 
 - all subjects;
 - selected subjects;
@@ -323,6 +335,14 @@ Only one candidate can be final for each subject.
 
 Changing the final image does not delete the previous candidate. It changes
 the current selection while preserving export history.
+
+Generate more opens a prompt-editing chat for the chosen candidate. The
+publisher describes the requested change in natural language, for example
+“simplify the image by removing the feathers from the wings”. The server-side
+LLM receives the candidate prompt and the conversation, asks for clarification
+when needed, and returns a complete working prompt. When the publisher confirms
+it, the system creates a new approved prompt revision and one new generation
+candidate; the original candidate and prompt history remain unchanged.
 
 ### 5.8 Book progress
 

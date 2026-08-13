@@ -4,7 +4,7 @@ import sharp from 'sharp';
 import { zipSync } from 'fflate';
 import { prisma } from './prisma';
 import { KDP_HEIGHT, KDP_WIDTH } from './config';
-import { exportStoragePath, safeDownloadName, writeStorageFile } from './storage';
+import { exportStoragePath, removeStoragePath, safeDownloadName, writeStorageFile } from './storage';
 
 type ManifestEntry = {
   position: number;
@@ -30,6 +30,7 @@ export async function createBookExport(bookId: string, profile = 'clean_line_art
     },
   });
   if (!book) throw new Error('Book not found.');
+  if (book.status !== 'active') throw new Error('This book is not available for export.');
 
   const missing = book.subjects.filter((subject) => !subject.finalSelection || subject.finalSelection.candidate.status !== 'succeeded' || !subject.finalSelection.candidate.normalizedPath);
   const entries: Array<{ path: string; bytes: Buffer; manifest: ManifestEntry; subjectId: string; candidateId: string }> = [];
@@ -91,15 +92,23 @@ export async function createBookExport(bookId: string, profile = 'clean_line_art
   archiveEntries['_metadata/book.json'] = Buffer.from(JSON.stringify({ id: book.id, title: book.title, description: book.description, audience: book.audience, globalDirections: book.globalDirections, profile }, null, 2));
   const archive = Buffer.from(zipSync(archiveEntries, { level: 6 }));
   const archivePath = path.join(exportStoragePath(bookId), `${root}-v${version}.zip`);
-  await writeStorageFile(archivePath, archive);
+  try {
+    await writeStorageFile(archivePath, archive);
+    const currentBook = await prisma.kdpBook.findUnique({ where: { id: bookId }, select: { status: true } });
+    if (!currentBook || currentBook.status !== 'active') throw new Error('Book deletion started before the export could be saved.');
 
-  const record = await prisma.$transaction(async (tx) => {
-    const created = await tx.kdpExport.create({
-      data: { bookId, version, status: 'completed', profile, archivePath, manifest, includedCount: entries.length, missingCount: missing.length, bytes: archive.length },
+    const record = await prisma.$transaction(async (tx) => {
+      const created = await tx.kdpExport.create({
+        data: { bookId, version, status: 'completed', profile, archivePath, manifest, includedCount: entries.length, missingCount: missing.length, bytes: archive.length },
+      });
+      await tx.kdpExportItem.createMany({ data: entries.map((entry) => ({ exportId: created.id, subjectId: entry.subjectId, candidateId: entry.candidateId, position: entry.manifest.position, subjectName: entry.manifest.subject, slug: entry.manifest.slug, fileName: entry.manifest.fileName, prompt: entry.manifest.prompt, width: entry.manifest.width, height: entry.manifest.height })) });
+      await tx.kdpBook.update({ where: { id: bookId }, data: { lastActivityAt: new Date() } });
+      return created;
     });
-    await tx.kdpExportItem.createMany({ data: entries.map((entry) => ({ exportId: created.id, subjectId: entry.subjectId, candidateId: entry.candidateId, position: entry.manifest.position, subjectName: entry.manifest.subject, slug: entry.manifest.slug, fileName: entry.manifest.fileName, prompt: entry.manifest.prompt, width: entry.manifest.width, height: entry.manifest.height })) });
-    await tx.kdpBook.update({ where: { id: bookId }, data: { lastActivityAt: new Date() } });
-    return created;
-  });
-  return record;
+    return record;
+  } catch (error) {
+    const currentBook = await prisma.kdpBook.findUnique({ where: { id: bookId }, select: { status: true } }).catch(() => null);
+    if (!currentBook || currentBook.status !== 'active') await removeStoragePath(archivePath).catch(() => undefined);
+    throw error;
+  }
 }

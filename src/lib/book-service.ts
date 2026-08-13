@@ -5,7 +5,8 @@ import { DEFAULT_VARIANTS, clampVariantCount } from './config';
 import { createAiProvider } from './ai/openai-oauth';
 import { normalizeSubjectForComparison, parseSubjectInput, validateParsedSubjects } from './parser';
 import { normalizeSubjectName, subjectSlug } from './prompt-builder';
-import { bookStoragePath, ensureStorage, removeStoragePath } from './storage';
+import { queuePromptPreparationForSubjects } from './prompt-service';
+import { bookStoragePath, bookStoragePaths, ensureStorage, removeStoragePath } from './storage';
 import type { InputFormat, ImportMode, ParseResult, ParsedSubject } from './types';
 
 function jsonValue(value: unknown): Prisma.InputJsonValue {
@@ -99,13 +100,84 @@ export async function archiveBook(bookId: string) {
 }
 
 export async function deleteBook(bookId: string) {
-  const deleted = await prisma.kdpBook.delete({ where: { id: bookId } });
+  const existing = await prisma.kdpBook.findUnique({ where: { id: bookId }, select: { id: true, status: true } });
+  if (!existing) throw new Error('Book not found.');
+  if (existing.status === 'deleting') throw new Error('Book deletion is already in progress.');
+
+  // Quiesce the book before removing its records so workers stop claiming new
+  // prompt or image work while the destructive operation is in progress.
+  await prisma.kdpBook.update({ where: { id: bookId }, data: { status: 'deleting', lastActivityAt: new Date() } });
+
   try {
-    await removeStoragePath(deleted.storagePath);
-  } catch {
-    // The database record is already gone; orphaned storage can be cleaned by the server operator.
+    const deleted = await prisma.$transaction(async (tx) => {
+      const book = await tx.kdpBook.findUnique({ where: { id: bookId }, select: { id: true, storagePath: true } });
+      if (!book) throw new Error('Book not found.');
+
+      const [subjects, batches, exports] = await Promise.all([
+        tx.kdpSubject.findMany({ where: { bookId }, select: { id: true } }),
+        tx.kdpGenerationBatch.findMany({ where: { bookId }, select: { id: true } }),
+        tx.kdpExport.findMany({ where: { bookId }, select: { id: true } }),
+      ]);
+      const subjectIds = subjects.map((subject) => subject.id);
+      const batchIds = batches.map((batch) => batch.id);
+      const exportIds = exports.map((record) => record.id);
+
+      const [promptRevisions, batchSubjects, candidates] = await Promise.all([
+        subjectIds.length ? tx.kdpPromptRevision.findMany({ where: { subjectId: { in: subjectIds } }, select: { id: true } }) : [],
+        batchIds.length ? tx.kdpBatchSubject.findMany({ where: { batchId: { in: batchIds } }, select: { id: true } }) : [],
+        subjectIds.length ? tx.kdpCandidate.findMany({ where: { subjectId: { in: subjectIds } }, select: { id: true } }) : [],
+      ]);
+      const promptRevisionIds = promptRevisions.map((revision) => revision.id);
+      const batchSubjectIds = batchSubjects.map((batchSubject) => batchSubject.id);
+      const candidateIds = candidates.map((candidate) => candidate.id);
+
+      const exportItemFilters: Prisma.KdpExportItemWhereInput[] = [];
+      if (exportIds.length) exportItemFilters.push({ exportId: { in: exportIds } });
+      if (subjectIds.length) exportItemFilters.push({ subjectId: { in: subjectIds } });
+      if (candidateIds.length) exportItemFilters.push({ candidateId: { in: candidateIds } });
+      if (exportItemFilters.length) await tx.kdpExportItem.deleteMany({ where: { OR: exportItemFilters } });
+
+      if (subjectIds.length || candidateIds.length) {
+        const selectionFilters: Prisma.KdpFinalSelectionWhereInput[] = [];
+        if (subjectIds.length) selectionFilters.push({ subjectId: { in: subjectIds } });
+        if (candidateIds.length) selectionFilters.push({ candidateId: { in: candidateIds } });
+        await tx.kdpFinalSelection.deleteMany({ where: { OR: selectionFilters } });
+      }
+      if (candidateIds.length) {
+        await tx.kdpGenerationAttempt.deleteMany({ where: { candidateId: { in: candidateIds } } });
+        await tx.kdpCandidate.deleteMany({ where: { id: { in: candidateIds } } });
+      }
+      if (batchSubjectIds.length) await tx.kdpBatchSubject.deleteMany({ where: { id: { in: batchSubjectIds } } });
+      if (promptRevisionIds.length) {
+        await tx.kdpPromptVariant.deleteMany({ where: { promptRevisionId: { in: promptRevisionIds } } });
+        await tx.kdpPromptRevision.deleteMany({ where: { id: { in: promptRevisionIds } } });
+      }
+      if (subjectIds.length) await tx.kdpSubject.deleteMany({ where: { id: { in: subjectIds } } });
+      await tx.kdpImport.deleteMany({ where: { bookId } });
+      if (batchIds.length) await tx.kdpGenerationBatch.deleteMany({ where: { id: { in: batchIds } } });
+      if (exportIds.length) await tx.kdpExport.deleteMany({ where: { id: { in: exportIds } } });
+      await tx.kdpBook.delete({ where: { id: bookId } });
+      return book;
+    });
+
+    const cleanupErrors: Error[] = [];
+    for (const storagePath of bookStoragePaths(bookId, deleted.storagePath)) {
+      try {
+        await removeStoragePath(storagePath);
+      } catch (error) {
+        cleanupErrors.push(error instanceof Error ? error : new Error('Unknown storage cleanup error.'));
+      }
+    }
+    if (cleanupErrors.length) {
+      throw new Error(`Book data was deleted, but one or more asset folders could not be removed: ${cleanupErrors.map((error) => error.message).join(' ')}`);
+    }
+    return deleted;
+  } catch (error) {
+    // Record deletion rolls back on failure. Restore an active book so the
+    // operator can retry instead of leaving a hidden, half-deleted book.
+    await prisma.kdpBook.updateMany({ where: { id: bookId, status: 'deleting' }, data: { status: 'active', lastActivityAt: new Date() } }).catch(() => undefined);
+    throw error;
   }
-  return deleted;
 }
 
 function subjectWarningMap(warnings: ParseResult['warnings']) {
@@ -114,6 +186,30 @@ function subjectWarningMap(warnings: ParseResult['warnings']) {
     map[key] = [...(map[key] || []), warning];
     return map;
   }, {});
+}
+
+export function buildSubjectCreateData(
+  subjects: ParsedSubject[],
+  context: { bookId: string; importId: string; startingPosition: number; defaultVariantCount: number },
+  warnings: ParseResult['warnings'] = [],
+) {
+  const warningMap = subjectWarningMap(warnings);
+  return subjects.map((source, index) => {
+    const position = context.startingPosition + index;
+    return {
+      bookId: context.bookId,
+      importId: context.importId,
+      position,
+      rawSubject: source.rawSubject,
+      normalizedName: normalizeSubjectName(source.rawSubject),
+      slug: subjectSlug(source.rawSubject),
+      constraints: source.constraints || null,
+      variantNotes: source.variantNotes || null,
+      warnings: warningMap[String(source.position || index + 1)] ? jsonValue(warningMap[String(source.position || index + 1)]) : undefined,
+      promptRequestedVariantCount: context.defaultVariantCount,
+      status: 'needs_prompt',
+    };
+  });
 }
 
 export async function appendBookImport(bookId: string, input: {
@@ -125,30 +221,29 @@ export async function appendBookImport(bookId: string, input: {
   warnings?: ParseResult['warnings'];
   errors?: ParseResult['errors'];
 }) {
-  const book = await prisma.kdpBook.findUnique({ where: { id: bookId }, select: { id: true, defaultVariantCount: true } });
+  const book = await prisma.kdpBook.findUnique({ where: { id: bookId }, select: { id: true, status: true, defaultVariantCount: true } });
   if (!book) throw new Error('Book not found.');
   if (!input.subjects.length) throw new Error('At least one subject is required.');
   if (input.errors?.length) throw new Error('Resolve import errors before adding subjects.');
 
-  const subjects = input.subjects.map((subject) => ({
+  const normalizedSubjects = input.subjects.map((subject) => ({
     position: typeof subject.position === 'number' ? subject.position : undefined,
     rawSubject: typeof subject.rawSubject === 'string' ? subject.rawSubject : '',
     constraints: typeof subject.constraints === 'string' ? subject.constraints : undefined,
     variantNotes: typeof subject.variantNotes === 'string' ? subject.variantNotes : undefined,
   }));
-  const editedValidation = validateParsedSubjects({ format: input.sourceFormat, subjects, warnings: [], errors: [], needsLlmFallback: false });
+  const editedValidation = validateParsedSubjects({ format: input.sourceFormat, subjects: normalizedSubjects, warnings: [], errors: [], needsLlmFallback: false });
   if (editedValidation.errors.length) throw new Error(`Resolve import errors before adding subjects: ${editedValidation.errors.map((item) => item.message).join(' ')}`);
 
   const lastSubject = await prisma.kdpSubject.findFirst({ where: { bookId }, orderBy: { position: 'desc' }, select: { position: true } });
   const startingPosition = (lastSubject?.position || 0) + 1;
   const existingSubjects = await prisma.kdpSubject.findMany({ where: { bookId }, select: { position: true, rawSubject: true } });
   const existingBySubject = new Map(existingSubjects.map((subject) => [normalizeSubjectForComparison(subject.rawSubject), subject]));
-  const existingWarnings = subjects.flatMap((subject, index) => {
+  const existingWarnings = normalizedSubjects.flatMap((subject, index) => {
     const existing = existingBySubject.get(normalizeSubjectForComparison(subject.rawSubject));
     return existing ? [{ code: 'existing_duplicate', message: `Subject ${index + 1} is already in this book at position ${existing.position}. It was kept as a separate imported subject.`, position: subject.position || index + 1 }] : [];
   });
   const warnings = [...(input.warnings || []), ...existingWarnings.filter((warning) => !(input.warnings || []).some((item) => item.code === warning.code && item.position === warning.position))];
-  const warningMap = subjectWarningMap(warnings);
 
   const created = await prisma.$transaction(async (tx) => {
     const importRecord = await tx.kdpImport.create({
@@ -162,27 +257,17 @@ export async function appendBookImport(bookId: string, input: {
         parseErrors: input.errors?.length ? jsonValue(input.errors) : undefined,
       },
     });
-    const subjects: Array<{ id: string; position: number; rawSubject: string; constraints: string | null; variantNotes: string | null }> = [];
-    for (const [index, source] of subjects.entries()) {
-      const position = startingPosition + index;
-      subjects.push(await tx.kdpSubject.create({
-        data: {
-          bookId,
-          importId: importRecord.id,
-          position,
-          rawSubject: source.rawSubject,
-          normalizedName: normalizeSubjectName(source.rawSubject),
-          slug: subjectSlug(source.rawSubject),
-          constraints: source.constraints || null,
-          variantNotes: source.variantNotes || null,
-          warnings: warningMap[String(source.position || index + 1)] ? jsonValue(warningMap[String(source.position || index + 1)]) : undefined,
-          promptRequestedVariantCount: book.defaultVariantCount,
-          status: 'needs_prompt',
-        },
-      }));
+    const subjectCreateData = buildSubjectCreateData(normalizedSubjects, { bookId, importId: importRecord.id, startingPosition, defaultVariantCount: book.defaultVariantCount }, warnings);
+    const createdSubjects: Array<{ id: string; position: number; rawSubject: string; constraints: string | null; variantNotes: string | null }> = [];
+    for (const data of subjectCreateData) {
+      createdSubjects.push(await tx.kdpSubject.create({ data }));
     }
+    // Keep import persistence and the first orchestration step atomic. The
+    // prompt action itself remains in prompt-service; this only wires newly
+    // imported subjects into that action automatically.
+    await queuePromptPreparationForSubjects(tx, bookId, createdSubjects.map((subject) => subject.id), book.defaultVariantCount);
     await tx.kdpBook.update({ where: { id: bookId }, data: { lastActivityAt: new Date() } });
-    return { importRecord, subjects };
+    return { importRecord, subjects: createdSubjects };
   });
   return created;
 }
@@ -226,7 +311,7 @@ export async function getBookDetail(bookId: string) {
 
 export async function listBooks() {
   const books = await prisma.kdpBook.findMany({
-    where: { status: { not: 'archived' } },
+    where: { status: { notIn: ['archived', 'deleting'] } },
     orderBy: { lastActivityAt: 'desc' },
     include: { subjects: { select: { id: true, status: true, finalSelection: { select: { id: true } }, candidates: { select: { id: true, status: true } } } }, exports: { orderBy: { version: 'desc' }, take: 1, select: { id: true, version: true, createdAt: true, includedCount: true, missingCount: true } } },
   });

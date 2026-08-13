@@ -153,9 +153,7 @@ export function createOpenAiOAuthProvider(): AiProvider {
 }
 
 export function createAiProvider(): AiProvider {
-  return process.env.AI_PROVIDER === 'openai_oauth_bridge'
-    ? createOpenAiOAuthProvider()
-    : (process.env.AI_PROVIDER === 'mock' || !process.env.AI_PROVIDER)
-      ? createMockProvider()
-      : createOpenAiOAuthProvider();
+  return process.env.AI_PROVIDER === 'mock'
+    ? createMockProvider()
+    : createOpenAiOAuthProvider();
 }

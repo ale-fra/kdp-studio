@@ -9,8 +9,9 @@ module.exports = {
     },
     {
       name: 'kdp-worker',
-      script: 'node_modules/.bin/tsx',
-      args: 'src/worker/index.ts',
+      script: 'src/worker/index.ts',
+      interpreter: 'node',
+      node_args: '--import tsx',
       cwd: '/opt/kdp-image-variant-studio/current',
       env: { NODE_ENV: 'production', WORKER_ID: 'kdp-worker-1' },
     },

@@ -11,6 +11,10 @@ export function bookStoragePath(bookId: string) {
   return path.join(STORAGE_ROOT, 'books', bookId);
 }
 
+export function bookStoragePaths(bookId: string, storedPath?: string | null) {
+  return [...new Set([bookStoragePath(bookId), storedPath].filter((value): value is string => Boolean(value)).map((value) => path.resolve(value)))];
+}
+
 export function importStoragePath(bookId: string, importId: string) {
   return path.join(bookStoragePath(bookId), 'imports', importId);
 }

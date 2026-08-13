@@ -96,9 +96,11 @@ npm run lint
 env -u NODE_OPTIONS npm run build
 ```
 
-For a no-cost local product test, run the web app and worker with
-`AI_PROVIDER=mock` and `KDP_STORAGE_ROOT="$PWD/.local-storage"`; the complete
-flow is documented in `docs/local-testing.md`.
+For local development, run `npm run local`; it starts the web app and worker
+together using the `.env` configuration, whose example defaults to the OpenAI
+OAuth bridge and PostgreSQL. Use `AI_PROVIDER=mock` and a project-local
+`KDP_STORAGE_ROOT` only for an explicit no-cost dry run. The complete flow is
+documented in `docs/local-testing.md`.
 
 Production uses `AI_PROVIDER=openai_oauth_bridge`, PM2 and the deployment flow
 in `docs/deploy.md`. Do not replace that setup with Docker unless explicitly

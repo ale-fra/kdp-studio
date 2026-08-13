@@ -28,12 +28,17 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ bo
   }
 }
 
-export async function DELETE(_request: Request, { params }: { params: Promise<{ bookId: string }> }) {
+export async function DELETE(request: Request, { params }: { params: Promise<{ bookId: string }> }) {
   const { bookId } = await params;
   try {
+    const body = await request.json().catch(() => ({})) as unknown;
+    if (!body || typeof body !== 'object' || (body as Record<string, unknown>).confirm !== true) {
+      return NextResponse.json({ error: 'Explicit confirmation is required before deleting a book.' }, { status: 400 });
+    }
     await deleteBook(bookId);
     return NextResponse.json({ ok: true });
   } catch (error) {
-    return NextResponse.json({ error: error instanceof Error ? error.message : 'Book deletion failed.' }, { status: 404 });
+    const message = error instanceof Error ? error.message : 'Book deletion failed.';
+    return NextResponse.json({ error: message }, { status: message === 'Book not found.' ? 404 : 500 });
   }
 }

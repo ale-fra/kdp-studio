@@ -19,18 +19,36 @@ function effectiveDirections(globalDirections: string, detectedDirections?: stri
   return [globalDirections.trim(), detectedDirections?.trim() || ''].filter(Boolean).join('\n\n');
 }
 
-export async function queuePromptPreparation(bookId: string, subjectIds: string[] | undefined, variantCount?: number) {
-  const book = await prisma.kdpBook.findUnique({ where: { id: bookId }, select: { id: true, defaultVariantCount: true } });
+type PromptQueueClient = Prisma.TransactionClient | typeof prisma;
+
+/**
+ * Queue prompt preparation without opening a nested transaction.
+ *
+ * Import confirmation uses this helper inside its own transaction so a new
+ * subject is never committed without also entering the prompt queue. The
+ * public action below keeps the same operation available for explicit
+ * re-preparation from the prompt studio/API.
+ */
+export async function queuePromptPreparationForSubjects(
+  db: PromptQueueClient,
+  bookId: string,
+  subjectIds: string[] | undefined,
+  variantCount?: number,
+) {
+  const book = await db.kdpBook.findUnique({ where: { id: bookId }, select: { id: true, status: true, defaultVariantCount: true } });
   if (!book) throw new Error('Book not found.');
+  if (book.status !== 'active') throw new Error('This book is not available for new prompt work.');
   const count = clampVariantCount(variantCount, book.defaultVariantCount || DEFAULT_VARIANTS);
   const where = { bookId, ...(subjectIds?.length ? { id: { in: subjectIds } } : {}) };
-  const subjects = await prisma.kdpSubject.findMany({ where, select: { id: true } });
+  const subjects = await db.kdpSubject.findMany({ where, select: { id: true } });
   if (!subjects.length) throw new Error('No subjects were selected.');
-  await prisma.$transaction([
-    prisma.kdpSubject.updateMany({ where, data: { status: 'prompt_queued', promptRequestedVariantCount: count, promptAvailableAt: new Date(), promptError: null, promptLockedAt: null, promptLockExpiresAt: null, promptWorkerId: null } }),
-    prisma.kdpBook.update({ where: { id: bookId }, data: { lastActivityAt: new Date() } }),
-  ]);
+  await db.kdpSubject.updateMany({ where, data: { status: 'prompt_queued', promptRequestedVariantCount: count, promptAvailableAt: new Date(), promptError: null, promptLockedAt: null, promptLockExpiresAt: null, promptWorkerId: null } });
+  await db.kdpBook.update({ where: { id: bookId }, data: { lastActivityAt: new Date() } });
   return { queuedCount: subjects.length, variantCount: count };
+}
+
+export async function queuePromptPreparation(bookId: string, subjectIds: string[] | undefined, variantCount?: number) {
+  return prisma.$transaction((tx) => queuePromptPreparationForSubjects(tx, bookId, subjectIds, variantCount));
 }
 
 export async function claimPromptSubject() {
@@ -41,6 +59,7 @@ export async function claimPromptSubject() {
         { status: 'prompt_queued', promptAvailableAt: { lte: now } },
         { status: 'prompt_running', promptLockExpiresAt: { lt: now } },
       ],
+      book: { status: 'active' },
     },
     orderBy: { updatedAt: 'asc' },
     include: { book: true, import: { select: { detectedDirections: true } } },
@@ -67,14 +86,19 @@ async function createPromptRevision(subjectId: string, prompts: { canonicalPromp
         canonicalPrompt: prompts.canonicalPrompt,
         variantCount: prompts.variants.length,
         preparationMethod,
-        status: 'draft',
+        // Imported/re-prepared subjects follow the streamlined path: the
+        // generated prompt is accepted as the working revision and the image
+        // queue is responsible for the next step. The prompt remains fully
+        // editable in Prompt studio and every revision is preserved.
+        status: 'approved',
+        approvedAt: new Date(),
         variants: { create: prompts.variants.map((prompt, index) => ({ variantNumber: index + 1, prompt })) },
       },
       include: { variants: { orderBy: { variantNumber: 'asc' } } },
     });
     await tx.kdpSubject.update({
       where: { id: subjectId },
-      data: { currentPromptRevisionId: revision.id, status: 'prompt_ready', promptError: null, promptLockedAt: null, promptLockExpiresAt: null, promptWorkerId: null },
+      data: { currentPromptRevisionId: revision.id, status: 'generation_queued', promptError: null, promptLockedAt: null, promptLockExpiresAt: null, promptWorkerId: null },
     });
     return revision;
   });
@@ -82,6 +106,7 @@ async function createPromptRevision(subjectId: string, prompts: { canonicalPromp
 
 export async function processPromptSubject(subject: Awaited<ReturnType<typeof claimPromptSubject>>) {
   if (!subject) return false;
+  if (subject.book.status !== 'active') return false;
   try {
     const provider = createAiProvider();
     const parsed: ParsedSubject = { rawSubject: subject.rawSubject, constraints: subject.constraints || undefined, variantNotes: subject.variantNotes || undefined, position: subject.position };
@@ -96,8 +121,12 @@ export async function processPromptSubject(subject: Awaited<ReturnType<typeof cl
       preparationMethod = 'deterministic_fallback';
       await prisma.kdpSubject.update({ where: { id: subject.id }, data: { warnings: jsonValue([{ code: 'prompt_fallback', message: error instanceof Error ? error.message : 'Prompt fallback used.' }]) } });
     }
+    const currentBook = await prisma.kdpBook.findUnique({ where: { id: subject.bookId }, select: { status: true } });
+    if (!currentBook || currentBook.status !== 'active') return false;
     await createPromptRevision(subject.id, prompts, preparationMethod);
   } catch (error) {
+    const currentBook = await prisma.kdpBook.findUnique({ where: { id: subject.bookId }, select: { status: true } }).catch(() => null);
+    if (!currentBook || currentBook.status !== 'active') return false;
     await prisma.kdpSubject.update({ where: { id: subject.id }, data: { status: 'needs_attention', promptError: error instanceof Error ? error.message : 'Prompt preparation failed.', promptLockedAt: null, promptLockExpiresAt: null, promptWorkerId: null } });
   }
   return true;

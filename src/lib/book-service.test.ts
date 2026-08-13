@@ -1,0 +1,16 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { buildSubjectCreateData } from './book-service';
+
+test('builds one database row for every imported subject', () => {
+  const rows = buildSubjectCreateData([
+    { position: 7, rawSubject: 'One pumpkin', constraints: 'No face' },
+    { position: 8, rawSubject: 'One owl', variantNotes: 'Side view' },
+  ], { bookId: 'book-1', importId: 'import-1', startingPosition: 3, defaultVariantCount: 3 });
+
+  assert.equal(rows.length, 2);
+  assert.deepEqual(rows.map((row) => ({ position: row.position, rawSubject: row.rawSubject, importId: row.importId })), [
+    { position: 3, rawSubject: 'One pumpkin', importId: 'import-1' },
+    { position: 4, rawSubject: 'One owl', importId: 'import-1' },
+  ]);
+});
