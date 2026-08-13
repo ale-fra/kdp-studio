@@ -4,13 +4,20 @@ import { prisma } from './prisma';
 import { DEFAULT_VARIANTS, clampVariantCount } from './config';
 import { createAiProvider } from './ai/openai-oauth';
 import { normalizeSubjectForComparison, parseSubjectInput, validateParsedSubjects } from './parser';
-import { normalizeSubjectName, subjectSlug } from './prompt-builder';
+import { normalizeSubjectName, resolveCandidatePrompt, subjectSlug } from './prompt-builder';
 import { queuePromptPreparationForSubjects } from './prompt-service';
-import { bookStoragePath, bookStoragePaths, ensureStorage, removeStoragePath } from './storage';
+import { bookStoragePath, bookStoragePaths, ensureStorage, removeStoragePrefix } from './storage';
 import type { InputFormat, ImportMode, ParseResult, ParsedSubject } from './types';
 
 function jsonValue(value: unknown): Prisma.InputJsonValue {
   return JSON.parse(JSON.stringify(value)) as Prisma.InputJsonValue;
+}
+
+function withoutLegacyBookFields<T extends { description?: unknown; globalDirections?: unknown }>(record: T) {
+  const { description, globalDirections, ...withoutLegacyFields } = record;
+  void description;
+  void globalDirections;
+  return withoutLegacyFields;
 }
 
 export async function parseBookImport(sourceText: string, inputFormat = 'auto'): Promise<ParseResult> {
@@ -19,12 +26,21 @@ export async function parseBookImport(sourceText: string, inputFormat = 'auto'):
 
   try {
     const provider = createAiProvider();
-    const subjects = await provider.parseUnstructuredSubjects(sourceText);
-    const llmParsed = validateParsedSubjects({ format: 'llm', subjects, warnings: [], errors: [], needsLlmFallback: false });
+    const draft = await provider.parseUnstructuredSubjects(sourceText);
+    const llmParsed = validateParsedSubjects({
+      format: 'llm',
+      subjects: draft.subjects,
+      detectedTitle: draft.title || parsed.detectedTitle,
+      detectedDirections: draft.detectedDirections || parsed.detectedDirections,
+      warnings: [],
+      errors: [],
+      needsLlmFallback: false,
+    });
     return {
       ...llmParsed,
+      detectedTitle: parsed.detectedTitle,
       detectedDirections: parsed.detectedDirections,
-      warnings: [{ code: 'llm_fallback', message: 'The deterministic parser could not validate this input. Review the LLM interpretation before adding it to the book.' }, ...llmParsed.warnings],
+      warnings: [{ code: 'llm_fallback', message: 'The source was not structurally consistent enough for deterministic parsing. Review the AI interpretation before adding it to the book.' }, ...llmParsed.warnings],
       errors: llmParsed.errors,
       needsLlmFallback: false,
     };
@@ -51,48 +67,55 @@ export async function previewBookImport(bookId: string, sourceText: string, inpu
 
 export async function createBook(input: {
   title: string;
-  description?: string;
   audience?: string;
-  globalDirections?: string;
+  brandId?: string | null;
+  brandOverride?: string | null;
   defaultVariantCount?: number;
   outputProfile?: string;
 }) {
   const title = input.title.trim();
   if (!title) throw new Error('Book title is required.');
   const id = randomUUID();
+  const brandId = input.brandId?.trim() || null;
+  if (brandId && !(await prisma.kdpBrand.findUnique({ where: { id: brandId }, select: { id: true } }))) throw new Error('Selected brand was not found.');
   await ensureStorage();
-  return prisma.kdpBook.create({
+  const book = await prisma.kdpBook.create({
     data: {
       id,
       title,
-      description: input.description?.trim() || null,
       audience: input.audience?.trim() || null,
-      globalDirections: input.globalDirections?.trim() || '',
+      brandId,
+      brandOverride: input.brandOverride?.trim() || null,
+      globalDirections: '',
       defaultVariantCount: clampVariantCount(input.defaultVariantCount, DEFAULT_VARIANTS),
       outputProfile: input.outputProfile?.trim() || 'clean_line_art',
       storagePath: bookStoragePath(id),
     },
   });
+  return withoutLegacyBookFields(book);
 }
 
 export async function updateBook(bookId: string, input: {
   title?: string;
-  description?: string | null;
   audience?: string | null;
-  globalDirections?: string;
+  brandId?: string | null;
+  brandOverride?: string | null;
   defaultVariantCount?: number;
   outputProfile?: string;
 }) {
+  const brandId = input.brandId === undefined ? undefined : input.brandId?.trim() || null;
+  if (brandId && !(await prisma.kdpBrand.findUnique({ where: { id: brandId }, select: { id: true } }))) throw new Error('Selected brand was not found.');
   const data: Prisma.KdpBookUpdateInput = {
     ...(typeof input.title === 'string' && input.title.trim() ? { title: input.title.trim() } : {}),
-    ...(input.description !== undefined ? { description: input.description?.trim() || null } : {}),
     ...(input.audience !== undefined ? { audience: input.audience?.trim() || null } : {}),
-    ...(input.globalDirections !== undefined ? { globalDirections: input.globalDirections.trim() } : {}),
+    ...(brandId !== undefined ? { brand: brandId ? { connect: { id: brandId } } : { disconnect: true } } : {}),
+    ...(input.brandOverride !== undefined ? { brandOverride: input.brandOverride?.trim() || null } : {}),
     ...(input.defaultVariantCount !== undefined ? { defaultVariantCount: clampVariantCount(input.defaultVariantCount) } : {}),
     ...(input.outputProfile !== undefined ? { outputProfile: input.outputProfile.trim() || 'clean_line_art' } : {}),
     lastActivityAt: new Date(),
   };
-  return prisma.kdpBook.update({ where: { id: bookId }, data });
+  const book = await prisma.kdpBook.update({ where: { id: bookId }, data });
+  return withoutLegacyBookFields(book);
 }
 
 export async function archiveBook(bookId: string) {
@@ -163,7 +186,7 @@ export async function deleteBook(bookId: string) {
     const cleanupErrors: Error[] = [];
     for (const storagePath of bookStoragePaths(bookId, deleted.storagePath)) {
       try {
-        await removeStoragePath(storagePath);
+        await removeStoragePrefix(storagePath);
       } catch (error) {
         cleanupErrors.push(error instanceof Error ? error : new Error('Unknown storage cleanup error.'));
       }
@@ -258,21 +281,100 @@ export async function appendBookImport(bookId: string, input: {
       },
     });
     const subjectCreateData = buildSubjectCreateData(normalizedSubjects, { bookId, importId: importRecord.id, startingPosition, defaultVariantCount: book.defaultVariantCount }, warnings);
-    const createdSubjects: Array<{ id: string; position: number; rawSubject: string; constraints: string | null; variantNotes: string | null }> = [];
-    for (const data of subjectCreateData) {
-      createdSubjects.push(await tx.kdpSubject.create({ data }));
-    }
+    await tx.kdpSubject.createMany({ data: subjectCreateData });
+    const createdSubjects = await tx.kdpSubject.findMany({
+      where: { importId: importRecord.id },
+      orderBy: { position: 'asc' },
+      select: { id: true, position: true, rawSubject: true, constraints: true, variantNotes: true },
+    });
     // Keep import persistence and the first orchestration step atomic. The
     // prompt action itself remains in prompt-service; this only wires newly
     // imported subjects into that action automatically.
     await queuePromptPreparationForSubjects(tx, bookId, createdSubjects.map((subject) => subject.id), book.defaultVariantCount);
     await tx.kdpBook.update({ where: { id: bookId }, data: { lastActivityAt: new Date() } });
     return { importRecord, subjects: createdSubjects };
-  });
+  }, { timeout: 30_000 });
   return created;
 }
 
+export async function createBookWithImport(input: {
+  title: string;
+  audience?: string;
+  brandId?: string | null;
+  brandOverride?: string | null;
+  globalDirections?: string;
+  defaultVariantCount?: number;
+  outputProfile?: string;
+  sourceText: string;
+  sourceFormat: InputFormat;
+  detectedDirections?: string;
+  subjects: ParsedSubject[];
+  warnings?: ParseResult['warnings'];
+  errors?: ParseResult['errors'];
+}) {
+  const title = input.title.trim();
+  if (!title) throw new Error('Book title is required.');
+  if (!input.sourceText.trim()) throw new Error('Source text is required.');
+  if (!input.subjects.length) throw new Error('At least one subject is required.');
+  if (input.errors?.length) throw new Error('Resolve import errors before creating the book.');
+
+  const normalizedSubjects = input.subjects.map((subject) => ({
+    position: typeof subject.position === 'number' ? subject.position : undefined,
+    rawSubject: typeof subject.rawSubject === 'string' ? subject.rawSubject : '',
+    constraints: typeof subject.constraints === 'string' ? subject.constraints : undefined,
+    variantNotes: typeof subject.variantNotes === 'string' ? subject.variantNotes : undefined,
+  }));
+  const editedValidation = validateParsedSubjects({ format: input.sourceFormat, subjects: normalizedSubjects, warnings: [], errors: [], needsLlmFallback: false });
+  if (editedValidation.errors.length) throw new Error(`Resolve import errors before creating the book: ${editedValidation.errors.map((item) => item.message).join(' ')}`);
+
+  const brandId = input.brandId?.trim() || null;
+  if (brandId && !(await prisma.kdpBrand.findUnique({ where: { id: brandId }, select: { id: true } }))) throw new Error('Selected brand was not found.');
+  await ensureStorage();
+
+  const bookId = randomUUID();
+  const defaultVariantCount = clampVariantCount(input.defaultVariantCount, DEFAULT_VARIANTS);
+  const created = await prisma.$transaction(async (tx) => {
+    const book = await tx.kdpBook.create({
+      data: {
+        id: bookId,
+        title,
+        audience: input.audience?.trim() || null,
+        brandId,
+        brandOverride: input.brandOverride?.trim() || null,
+        globalDirections: input.globalDirections?.trim() || '',
+        defaultVariantCount,
+        outputProfile: input.outputProfile?.trim() || 'clean_line_art',
+        storagePath: bookStoragePath(bookId),
+      },
+    });
+    const warnings = input.warnings || [];
+    const importRecord = await tx.kdpImport.create({
+      data: {
+        bookId,
+        mode: 'append',
+        sourceFormat: input.sourceFormat,
+        sourceText: input.sourceText,
+        detectedDirections: input.detectedDirections?.trim() || null,
+        parseWarnings: warnings.length ? jsonValue(warnings) : undefined,
+      },
+    });
+    const subjectCreateData = buildSubjectCreateData(normalizedSubjects, { bookId, importId: importRecord.id, startingPosition: 1, defaultVariantCount }, warnings);
+    await tx.kdpSubject.createMany({ data: subjectCreateData });
+    const createdSubjects = await tx.kdpSubject.findMany({
+      where: { importId: importRecord.id },
+      orderBy: { position: 'asc' },
+      select: { id: true, position: true, rawSubject: true, constraints: true, variantNotes: true },
+    });
+    await queuePromptPreparationForSubjects(tx, bookId, createdSubjects.map((subject) => subject.id), defaultVariantCount);
+    await tx.kdpBook.update({ where: { id: bookId }, data: { lastActivityAt: new Date() } });
+    return { book, importRecord, subjects: createdSubjects };
+  }, { timeout: 30_000 });
+
+  return { ...created, book: withoutLegacyBookFields(created.book) };
+}
+
 const detailInclude = {
+  brand: { select: { id: true, name: true, artDirectorPrompt: true } },
   subjects: {
     orderBy: { position: 'asc' as const },
     include: {
@@ -293,6 +395,9 @@ export async function getBookDetail(bookId: string) {
     ...subject,
     candidates: subject.candidates.map((candidate) => ({
       ...candidate,
+      // Keep promptUsed as the immutable historical request, while exposing
+      // a compiled working prompt for legacy candidates in Generate more.
+      workingPrompt: resolveCandidatePrompt(candidate),
       imageUrl: candidate.normalizedPath ? `/api/candidates/${candidate.id}/image` : null,
     })),
     finalSelection: subject.finalSelection ? {
@@ -306,17 +411,17 @@ export async function getBookDetail(bookId: string) {
   const selectedCount = subjects.filter((subject) => Boolean(subject.finalSelection)).length;
   const candidateCount = subjects.reduce((total, subject) => total + subject.candidates.length, 0);
   const attentionCount = subjects.filter((subject) => subject.status === 'needs_attention' || subject.candidates.some((candidate) => candidate.status === 'failed')).length;
-  return { ...book, subjects, progress: { subjectCount: subjects.length, selectedCount, candidateCount, attentionCount } };
+  return { ...withoutLegacyBookFields(book), subjects, progress: { subjectCount: subjects.length, selectedCount, candidateCount, attentionCount } };
 }
 
 export async function listBooks() {
   const books = await prisma.kdpBook.findMany({
     where: { status: { notIn: ['archived', 'deleting'] } },
     orderBy: { lastActivityAt: 'desc' },
-    include: { subjects: { select: { id: true, status: true, finalSelection: { select: { id: true } }, candidates: { select: { id: true, status: true } } } }, exports: { orderBy: { version: 'desc' }, take: 1, select: { id: true, version: true, createdAt: true, includedCount: true, missingCount: true } } },
+    include: { brand: { select: { id: true, name: true } }, subjects: { select: { id: true, status: true, finalSelection: { select: { id: true } }, candidates: { select: { id: true, status: true } } } }, exports: { orderBy: { version: 'desc' }, take: 1, select: { id: true, version: true, createdAt: true, includedCount: true, missingCount: true } } },
   });
   return books.map((book) => ({
-    ...book,
+    ...withoutLegacyBookFields(book),
     progress: {
       subjectCount: book.subjects.length,
       selectedCount: book.subjects.filter((subject) => Boolean(subject.finalSelection)).length,

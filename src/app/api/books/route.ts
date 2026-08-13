@@ -21,9 +21,9 @@ export async function POST(request: Request) {
     const body = await request.json() as Record<string, unknown>;
     const book = await createBook({
       title: typeof body.title === 'string' ? body.title : '',
-      description: typeof body.description === 'string' ? body.description : undefined,
       audience: typeof body.audience === 'string' ? body.audience : undefined,
-      globalDirections: typeof body.globalDirections === 'string' ? body.globalDirections : undefined,
+      brandId: body.brandId === null || typeof body.brandId === 'string' ? body.brandId : undefined,
+      brandOverride: body.brandOverride === null || typeof body.brandOverride === 'string' ? body.brandOverride : undefined,
       defaultVariantCount: typeof body.defaultVariantCount === 'number' ? body.defaultVariantCount : undefined,
       outputProfile: typeof body.outputProfile === 'string' ? body.outputProfile : undefined,
     });

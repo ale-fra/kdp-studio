@@ -156,6 +156,120 @@ function parseLines(input: string): ParseResult {
   return { format: numbered ? 'numbered' : 'text', subjects, warnings, errors: [], needsLlmFallback: false };
 }
 
+function looksLikeAmbiguousText(input: string) {
+  const lines = input.split(/\r?\n/);
+  const nonEmpty = lines.map((line) => line.trim()).filter(Boolean);
+  if (nonEmpty.length < 2) return false;
+
+  const numberedLines = nonEmpty.filter((line) => /^\d{1,3}[.)\-:]\s+/.test(line));
+  const firstNumberedIndex = lines.findIndex((line) => /^\s*\d{1,3}[.)\-:]\s+/.test(line));
+  const hasHeading = nonEmpty.some((line) => /^#{1,6}\s+/.test(line));
+  const hasMarkdownEmphasis = nonEmpty.some((line) => /(?:\*\*.+\*\*|__.+__)/.test(line));
+  const hasSubjectLabel = nonEmpty.some((line) => /^(?:subject|soggetto)\s*:/i.test(line));
+  const hasBulletList = nonEmpty.filter((line) => /^[-*•]\s+/.test(line)).length >= 2;
+  const hasPreambleBeforeNumberedItems = numberedLines.length >= 2 && firstNumberedIndex > 0;
+  const hasTitleLikePreamble = nonEmpty.length >= 3 && /\b(?:book|coloring|interior|order|subject|page|pages|collection|edition|prompt)\b/i.test(nonEmpty[0]);
+  const hasSeparatedBlocks = /\r?\n\s*\r?\n/.test(input) && nonEmpty.length >= 3;
+  const hasInlineInstructions = nonEmpty.some((line) =>
+    /(?:show|showing|use|keep|avoid|without|including|exclude|do not|don't)\b/i.test(line)
+    && (/[.!?;]/.test(line) || line.length > 120),
+  );
+
+  return hasHeading
+    || hasMarkdownEmphasis
+    || hasSubjectLabel
+    || hasBulletList
+    || hasPreambleBeforeNumberedItems
+    || hasTitleLikePreamble
+    || hasSeparatedBlocks
+    || hasInlineInstructions;
+}
+
+type EditorialMarker = {
+  lineIndex: number;
+  position?: number;
+  rawSubject: string;
+};
+
+function stripMarkdownDecorators(value: string) {
+  return value
+    .trim()
+    .replace(/^(?:\*\*|__|`)+/, '')
+    .replace(/(?:\*\*|__|`)+$/, '')
+    .trim();
+}
+
+function editorialMarker(line: string, lineIndex: number): EditorialMarker | null {
+  const cleaned = stripMarkdownDecorators(line);
+  const numbered = cleaned.match(/^(\d{1,3})[.)\-:]\s*(?:subject|soggetto)\s*:\s*(.*)$/i);
+  if (numbered) {
+    return {
+      lineIndex,
+      position: Number.parseInt(numbered[1], 10),
+      rawSubject: compact(numbered[2]),
+    };
+  }
+
+  const labelled = cleaned.match(/^(?:subject|soggetto)\s*:\s*(.*)$/i);
+  return labelled ? { lineIndex, rawSubject: compact(labelled[1]) } : null;
+}
+
+function editorialMarkers(lines: string[]) {
+  return lines.flatMap((line, lineIndex) => {
+    const marker = editorialMarker(line, lineIndex);
+    return marker ? [marker] : [];
+  });
+}
+
+function markdownHeading(value: string) {
+  return value.trim().match(/^#{1,6}\s+(.+)$/)?.[1]?.trim() || null;
+}
+
+function parseEditorialOrder(input: string): ParseResult {
+  const lines = input.split(/\r?\n/);
+  const markers = editorialMarkers(lines);
+  const firstMarker = markers[0];
+  const detectedTitle = lines
+    .slice(0, firstMarker?.lineIndex || 0)
+    .map((line) => markdownHeading(line))
+    .find(Boolean);
+  const preamble = lines
+    .slice(0, firstMarker?.lineIndex || 0)
+    .map((line) => line.trim())
+    .filter((line) => line && !markdownHeading(line) && stripMarkdownDecorators(line) !== detectedTitle)
+    .join(' ');
+
+  const subjects = markers.map((marker, index) => {
+    const nextMarkerLine = markers[index + 1]?.lineIndex ?? lines.length;
+    const instructions = lines
+      .slice(marker.lineIndex + 1, nextMarkerLine)
+      .map((line) => stripMarkdownDecorators(line).replace(/^[-*•]\s+/, '').trim())
+      .filter(Boolean)
+      .join(' ');
+
+    return {
+      position: marker.position,
+      rawSubject: marker.rawSubject,
+      constraints: instructions || undefined,
+    } satisfies ParsedSubject;
+  });
+
+  return {
+    format: 'editorial_order',
+    subjects,
+    detectedTitle: detectedTitle ? stripMarkdownDecorators(detectedTitle) : undefined,
+    detectedDirections: preamble || undefined,
+    warnings: [],
+    errors: [],
+    needsLlmFallback: false,
+  };
+}
+
+function looksLikeEditorialOrder(input: string) {
+  const markers = editorialMarkers(input.split(/\r?\n/));
+  return markers.some((marker) => marker.position !== undefined);
+}
+
 function parseCombined(input: string, inputFormatHint?: string): ParseResult | null {
   const delimiters = [/^\s*---\s*subjects\s*---\s*$/im, /^\s*##?\s*subjects\s*$/im, /^\s*##?\s*soggetti\s*$/im];
   for (const delimiter of delimiters) {
@@ -170,7 +284,7 @@ function parseCombined(input: string, inputFormatHint?: string): ParseResult | n
       ...parsed,
       format: 'combined',
       detectedDirections: generalDirections,
-      warnings: [{ code: 'combined_input', message: 'General directions were detected before the subjects separator.' }, ...parsed.warnings],
+      warnings: [{ code: 'combined_input', message: 'Additional import context was detected before the subjects separator.' }, ...parsed.warnings],
     };
   }
   return null;
@@ -195,7 +309,7 @@ function normalizeConstraintPhrase(value: string) {
 
 function findConstraintConflict(value: string) {
   const negative = [...value.matchAll(/\b(?:no|without|exclude|excluding|do not include|don't include)\s+(?:(?:a|an|the|one)\s+)?([a-z][a-z\s-]{0,32}?)(?=,|;|\.|!|\?|$|\s+(?:and|but|with|without|no|include|including)\b)/gi)].map((match) => normalizeConstraintPhrase(match[1]));
-  const positive = [...value.matchAll(/\b(?:with|include|including|show|showing|add)\s+(?:(?:a|an|the|one)\s+)?([a-z][a-z\s-]{0,32}?)(?=,|;|\.|!|\?|$|\s+(?:and|but|with|without|no|include|including)\b)/gi)].map((match) => normalizeConstraintPhrase(match[1]));
+  const positive = [...value.matchAll(/\b(?:with|include|including|show|showing|add)\s+(?!(?:no|without|exclude|excluding|do not|don't)\b)(?:(?:a|an|the|one)\s+)?([a-z][a-z\s-]{0,32}?)(?=,|;|\.|!|\?|$|\s+(?:and|but|with|without|no|include|including)\b)/gi)].map((match) => normalizeConstraintPhrase(match[1]));
   for (const excluded of negative) {
     for (const included of positive) {
       if (excluded && included && (excluded.includes(included) || included.includes(excluded))) return { excluded, included };
@@ -244,6 +358,14 @@ export function parseSubjectInput(subjectsInput: string, inputFormatHint = 'auto
   const input = subjectsInput.trim();
   if (!input) return validateParsedSubjects({ format: 'text', subjects: [], warnings: [], errors: [{ code: 'empty_input', message: 'Subjects input is empty.' }], needsLlmFallback: false });
 
+  // Editorial orders are a common source format: a markdown title, followed
+  // by numbered "SUBJECT:" blocks and one or more local instruction lines.
+  // Detect them before the generic line parser so metadata is not imported as
+  // subjects and the instructions remain attached to the correct subject.
+  if (inputFormatHint !== 'csv' && (inputFormatHint === 'editorial_order' || looksLikeEditorialOrder(input))) {
+    return validateParsedSubjects(parseEditorialOrder(input));
+  }
+
   const combined = parseCombined(input, inputFormatHint);
   if (combined) return validateParsedSubjects(combined);
 
@@ -252,5 +374,16 @@ export function parseSubjectInput(subjectsInput: string, inputFormatHint = 'auto
     : inputFormatHint === 'text' || inputFormatHint === 'numbered'
       ? parseLines(input)
       : looksLikeCsv(input) ? parseCsv(input) : parseLines(input);
-  return validateParsedSubjects(result);
+  const validated = validateParsedSubjects(result);
+  if (inputFormatHint === 'auto' && (result.format === 'text' || result.format === 'numbered') && looksLikeAmbiguousText(input)) {
+    return {
+      ...validated,
+      warnings: [
+        ...validated.warnings,
+        { code: 'ambiguous_structure', message: 'The source mixes editorial text and subject data. An AI interpretation will be proposed for review.' },
+      ],
+      needsLlmFallback: true,
+    };
+  }
+  return validated;
 }

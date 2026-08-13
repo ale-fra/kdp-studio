@@ -1,9 +1,9 @@
 import { Prisma } from '@prisma/client';
 import { prisma } from './prisma';
-import { DEFAULT_VARIANTS, PROMPT_PREPARATION_CONCURRENCY, clampVariantCount } from './config';
+import { DEFAULT_VARIANTS, clampVariantCount } from './config';
 import { createAiProvider } from './ai/openai-oauth';
-import { buildDeterministicPrompts, normalizeSubjectName, subjectSlug } from './prompt-builder';
-import type { ParsedSubject } from './types';
+import { buildDeterministicPrompts, buildPromptSourceDirections, normalizeSubjectName, subjectSlug } from './prompt-builder';
+import type { ParsedSubject, PreparedPrompts, PromptPreparationContext } from './types';
 
 const LEASE_MS = 5 * 60 * 1000;
 
@@ -15,8 +15,33 @@ function nowPlus(milliseconds: number) {
   return new Date(Date.now() + milliseconds);
 }
 
-function effectiveDirections(globalDirections: string, detectedDirections?: string | null) {
-  return [globalDirections.trim(), detectedDirections?.trim() || ''].filter(Boolean).join('\n\n');
+const promptBookInclude = {
+  brand: true,
+  subjects: {
+    orderBy: { position: 'asc' as const },
+    select: { rawSubject: true, constraints: true, variantNotes: true },
+  },
+} as const;
+
+function promptContext(subject: {
+  book: {
+    title: string;
+    globalDirections: string;
+    brandOverride?: string | null;
+    brand?: { name: string; artDirectorPrompt: string } | null;
+    subjects: Array<{ rawSubject: string; constraints: string | null; variantNotes: string | null }>;
+  };
+  import?: { detectedDirections: string | null } | null;
+}): PromptPreparationContext {
+  return {
+    brandName: subject.book.brand?.name,
+    brandPrompt: subject.book.brand?.artDirectorPrompt,
+    bookOverride: subject.book.brandOverride,
+    globalDirections: subject.book.globalDirections,
+    detectedDirections: subject.import?.detectedDirections,
+    bookTitle: subject.book.title,
+    bookSubjects: subject.book.subjects,
+  };
 }
 
 type PromptQueueClient = Prisma.TransactionClient | typeof prisma;
@@ -62,7 +87,7 @@ export async function claimPromptSubject() {
       book: { status: 'active' },
     },
     orderBy: { updatedAt: 'asc' },
-    include: { book: true, import: { select: { detectedDirections: true } } },
+    include: { book: { include: promptBookInclude }, import: { select: { detectedDirections: true } } },
   });
   if (!subject) return null;
   const claimed = await prisma.kdpSubject.updateMany({
@@ -72,8 +97,8 @@ export async function claimPromptSubject() {
   return claimed.count === 1 ? subject : null;
 }
 
-async function createPromptRevision(subjectId: string, prompts: { canonicalPrompt: string; variants: string[]; analysis?: Record<string, unknown> }, preparationMethod: string) {
-  const subject = await prisma.kdpSubject.findUnique({ where: { id: subjectId }, include: { import: { select: { detectedDirections: true } }, promptRevisions: { orderBy: { revisionNumber: 'desc' }, take: 1 } } });
+async function createPromptRevision(subjectId: string, prompts: PreparedPrompts, preparationMethod: string, preparedWith?: PromptPreparationContext) {
+  const subject = await prisma.kdpSubject.findUnique({ where: { id: subjectId }, include: { book: { include: promptBookInclude }, import: { select: { detectedDirections: true } }, promptRevisions: { orderBy: { revisionNumber: 'desc' }, take: 1 } } });
   if (!subject) throw new Error('Subject not found.');
   const revisionNumber = (subject.promptRevisions[0]?.revisionNumber || 0) + 1;
   return prisma.$transaction(async (tx) => {
@@ -82,9 +107,10 @@ async function createPromptRevision(subjectId: string, prompts: { canonicalPromp
         subjectId,
         revisionNumber,
         sourceRawSubject: subject.rawSubject,
-        sourceDirections: effectiveDirections((await tx.kdpBook.findUniqueOrThrow({ where: { id: subject.bookId }, select: { globalDirections: true } })).globalDirections, subject.import?.detectedDirections),
+        sourceDirections: buildPromptSourceDirections(preparedWith || promptContext(subject)),
         canonicalPrompt: prompts.canonicalPrompt,
         variantCount: prompts.variants.length,
+        variantFormat: prompts.variantFormat,
         preparationMethod,
         // Imported/re-prepared subjects follow the streamlined path: the
         // generated prompt is accepted as the working revision and the image
@@ -110,20 +136,20 @@ export async function processPromptSubject(subject: Awaited<ReturnType<typeof cl
   try {
     const provider = createAiProvider();
     const parsed: ParsedSubject = { rawSubject: subject.rawSubject, constraints: subject.constraints || undefined, variantNotes: subject.variantNotes || undefined, position: subject.position };
+    const context = promptContext(subject);
     let prompts;
     let preparationMethod = 'deterministic';
     try {
-      const directions = effectiveDirections(subject.book.globalDirections, subject.import?.detectedDirections);
-      prompts = await provider.prepareSubjectPrompts(directions, parsed, subject.promptRequestedVariantCount);
+      prompts = await provider.prepareSubjectPrompts(context, parsed, subject.promptRequestedVariantCount);
       preparationMethod = provider.name === 'mock' || process.env.KDP_PROMPT_PREPARATION_USE_LLM === 'false' ? 'deterministic' : 'llm';
     } catch (error) {
-      prompts = buildDeterministicPrompts(effectiveDirections(subject.book.globalDirections, subject.import?.detectedDirections), parsed, subject.promptRequestedVariantCount);
+      prompts = buildDeterministicPrompts(promptContext(subject), parsed, subject.promptRequestedVariantCount);
       preparationMethod = 'deterministic_fallback';
       await prisma.kdpSubject.update({ where: { id: subject.id }, data: { warnings: jsonValue([{ code: 'prompt_fallback', message: error instanceof Error ? error.message : 'Prompt fallback used.' }]) } });
     }
     const currentBook = await prisma.kdpBook.findUnique({ where: { id: subject.bookId }, select: { status: true } });
     if (!currentBook || currentBook.status !== 'active') return false;
-    await createPromptRevision(subject.id, prompts, preparationMethod);
+    await createPromptRevision(subject.id, prompts, preparationMethod, context);
   } catch (error) {
     const currentBook = await prisma.kdpBook.findUnique({ where: { id: subject.bookId }, select: { status: true } }).catch(() => null);
     if (!currentBook || currentBook.status !== 'active') return false;
@@ -133,18 +159,14 @@ export async function processPromptSubject(subject: Awaited<ReturnType<typeof cl
 }
 
 export async function processQueuedPrompts() {
-  const subjects = [];
-  for (let index = 0; index < PROMPT_PREPARATION_CONCURRENCY; index += 1) {
-    const subject = await claimPromptSubject();
-    if (!subject) break;
-    subjects.push(subject);
-  }
-  await Promise.all(subjects.map((subject) => processPromptSubject(subject)));
-  return subjects.length;
+  const subject = await claimPromptSubject();
+  if (!subject) return 0;
+  await processPromptSubject(subject);
+  return 1;
 }
 
 export async function savePromptRevision(subjectId: string, input: { rawSubject?: string; constraints?: string | null; variantNotes?: string | null; canonicalPrompt: string; variants: string[]; approved?: boolean }) {
-  const subject = await prisma.kdpSubject.findUnique({ where: { id: subjectId }, include: { import: { select: { detectedDirections: true } }, promptRevisions: { orderBy: { revisionNumber: 'desc' }, take: 1 } } });
+  const subject = await prisma.kdpSubject.findUnique({ where: { id: subjectId }, include: { book: { include: promptBookInclude }, import: { select: { detectedDirections: true } }, promptRevisions: { orderBy: { revisionNumber: 'desc' }, take: 1 } } });
   if (!subject) throw new Error('Subject not found.');
   if (!input.canonicalPrompt.trim()) throw new Error('Canonical prompt is required.');
   if (!input.variants.length || input.variants.length > 5 || input.variants.some((prompt) => !prompt.trim())) throw new Error('Provide between 1 and 5 non-empty variants.');
@@ -157,9 +179,10 @@ export async function savePromptRevision(subjectId: string, input: { rawSubject?
         subjectId,
         revisionNumber,
         sourceRawSubject: rawSubject,
-        sourceDirections: effectiveDirections((await tx.kdpBook.findUniqueOrThrow({ where: { id: subject.bookId }, select: { globalDirections: true } })).globalDirections, subject.import?.detectedDirections),
+        sourceDirections: buildPromptSourceDirections(promptContext(subject)),
         canonicalPrompt: input.canonicalPrompt.trim(),
         variantCount: input.variants.length,
+        variantFormat: 'delta',
         preparationMethod: 'editor',
         status: approved ? 'approved' : 'draft',
         approvedAt: approved ? new Date() : null,

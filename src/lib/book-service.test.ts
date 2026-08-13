@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { createMockProvider } from './ai/mock';
 import { buildSubjectCreateData } from './book-service';
 
 test('builds one database row for every imported subject', () => {
@@ -13,4 +14,10 @@ test('builds one database row for every imported subject', () => {
     { position: 3, rawSubject: 'One pumpkin', importId: 'import-1' },
     { position: 4, rawSubject: 'One owl', importId: 'import-1' },
   ]);
+});
+
+test('mock import adapter returns the structured interpretation contract', async () => {
+  const draft = await createMockProvider().parseUnstructuredSubjects('One pumpkin\nOne owl');
+  assert.deepEqual(draft.subjects.map((subject) => subject.rawSubject), ['One pumpkin', 'One owl']);
+  assert.equal(draft.title, undefined);
 });

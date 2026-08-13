@@ -1,5 +1,6 @@
 import { buildDeterministicPrompts } from '../prompt-builder';
-import type { ParsedSubject, PreparedPrompts } from '../types';
+import { parseSubjectInput } from '../parser';
+import type { ParsedImportDraft, ParsedSubject, PreparedPrompts, PromptPreparationContext } from '../types';
 import type { AiProvider, GeneratedImage } from './types';
 
 function svgForPrompt(prompt: string) {
@@ -15,10 +16,15 @@ export function createMockProvider(): AiProvider {
       return {};
     },
     async parseUnstructuredSubjects(input: string) {
-      return input.split(/\r?\n/).map((rawSubject) => ({ rawSubject: rawSubject.trim() })).filter((item) => item.rawSubject);
+      const parsed = parseSubjectInput(input, 'text');
+      return {
+        title: parsed.detectedTitle,
+        detectedDirections: parsed.detectedDirections,
+        subjects: parsed.subjects,
+      } satisfies ParsedImportDraft;
     },
-    async prepareSubjectPrompts(globalDirections: string, subject: ParsedSubject, variantCount: number): Promise<PreparedPrompts> {
-      return buildDeterministicPrompts(globalDirections, subject, variantCount);
+    async prepareSubjectPrompts(context: PromptPreparationContext, subject: ParsedSubject, variantCount: number): Promise<PreparedPrompts> {
+      return buildDeterministicPrompts(context, subject, variantCount);
     },
     async generateImage(prompt: string): Promise<GeneratedImage> {
       return {

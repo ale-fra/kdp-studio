@@ -22,6 +22,11 @@ test('builds an LLM prompt with the current prompt and conversation', () => {
     subject: 'One eagle with open wings',
     constraints: 'No background',
     variantNotes: 'Centered and simple',
+    bookTitle: 'Calm Birds for Seniors',
+    bookSubjects: [{ rawSubject: 'One eagle with open wings' }, { rawSubject: 'One quiet owl' }],
+    brandName: 'Emily Cartwright',
+    brandPrompt: 'Extra-bold outlines.\n\nReturn only:\nSUBJECT: ...',
+    bookOverride: 'Keep the wings open and uncluttered.',
     currentPrompt: 'Clean black outline of one eagle with open wings.',
     messages: [
       { role: 'user', content: 'Remove the feathers from the wings.' },
@@ -32,4 +37,9 @@ test('builds an LLM prompt with the current prompt and conversation', () => {
   assert.match(prompt, /Clean black outline of one eagle with open wings/);
   assert.match(prompt, /Remove the feathers from the wings/);
   assert.match(prompt, /No background/);
+  assert.match(prompt, /Emily Cartwright/);
+  assert.match(prompt, /Keep the wings open and uncluttered/);
+  assert.match(prompt, /Calm Birds for Seniors/);
+  assert.match(prompt, /One quiet owl/);
+  assert.doesNotMatch(prompt, /SUBJECT: \.\.\./);
 });

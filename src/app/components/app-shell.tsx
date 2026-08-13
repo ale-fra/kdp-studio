@@ -1,6 +1,6 @@
 import Link from 'next/link';
 
-export function AppShell({ children, active = 'books' }: { children: React.ReactNode; active?: 'books' | 'exports' }) {
+export function AppShell({ children, active = 'books' }: { children: React.ReactNode; active?: 'books' | 'exports' | 'brands' }) {
   return (
     <div className="app-shell">
       <aside className="sidebar">
@@ -12,6 +12,7 @@ export function AppShell({ children, active = 'books' }: { children: React.React
         <nav className="nav" aria-label="Main navigation">
           <Link href="/" className={`nav-link ${active === 'books' ? 'active' : ''}`}><span className="nav-icon">▦</span><span>Books</span></Link>
           <Link href="/" className={`nav-link ${active === 'exports' ? 'active' : ''}`}><span className="nav-icon">⇩</span><span>Exports</span></Link>
+          <Link href="/brands" className={`nav-link ${active === 'brands' ? 'active' : ''}`}><span className="nav-icon">✦</span><span>Brands</span></Link>
         </nav>
         <div className="sidebar-foot">Private workspace<br />Images stay on your configured storage.</div>
       </aside>

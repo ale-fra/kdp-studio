@@ -1,6 +1,5 @@
 'use client';
 
-import type { FormEvent } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useEffect, useMemo, useState } from 'react';
@@ -9,14 +8,12 @@ import { AppShell } from './components/app-shell';
 type BookSummary = {
   id: string;
   title: string;
-  description: string | null;
+  brand: { id: string; name: string } | null;
   defaultVariantCount: number;
   lastActivityAt: string;
   progress: { subjectCount: number; selectedCount: number; candidateCount: number; attentionCount: number };
   exports: Array<{ id: string; version: number; includedCount: number; missingCount: number; createdAt: string }>;
 };
-
-const DEFAULT_DIRECTIONS = 'Senior-friendly adult coloring book line art. Clean black-and-white outlines, large comfortable coloring areas, minimal detail, generous white margins, no text or background clutter.';
 
 function dateLabel(value: string) {
   return new Date(value).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
@@ -27,14 +24,7 @@ export default function HomePage() {
   const [books, setBooks] = useState<BookSummary[]>([]);
   const [search, setSearch] = useState('');
   const [loading, setLoading] = useState(true);
-  const [showCreate, setShowCreate] = useState(false);
-  const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [title, setTitle] = useState('');
-  const [description, setDescription] = useState('');
-  const [audience, setAudience] = useState('Senior-friendly adult coloring book');
-  const [directions, setDirections] = useState(DEFAULT_DIRECTIONS);
-  const [variants, setVariants] = useState(3);
 
   async function loadBooks() {
     try {
@@ -53,26 +43,6 @@ export default function HomePage() {
     return () => window.clearTimeout(timer);
   }, []);
 
-  async function createBook(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    setBusy(true);
-    setError(null);
-    try {
-      const response = await fetch('/api/books', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ title, description, audience, globalDirections: directions, defaultVariantCount: variants }),
-      });
-      const payload = await response.json() as { id?: string; error?: string };
-      if (!response.ok || !payload.id) throw new Error(payload.error || 'Book could not be created.');
-      router.push(`/books/${payload.id}`);
-    } catch (cause) {
-      setError(cause instanceof Error ? cause.message : 'Book could not be created.');
-    } finally {
-      setBusy(false);
-    }
-  }
-
   const visibleBooks = useMemo(() => books.filter((book) => book.title.toLowerCase().includes(search.toLowerCase())), [books, search]);
   const totals = useMemo(() => books.reduce((result, book) => ({
     books: result.books + 1,
@@ -80,15 +50,6 @@ export default function HomePage() {
     selected: result.selected + book.progress.selectedCount,
     attention: result.attention + book.progress.attentionCount,
   }), { books: 0, subjects: 0, selected: 0, attention: 0 }), [books]);
-
-  function handleReset() {
-    setTitle('');
-    setDescription('');
-    setAudience('Senior-friendly adult coloring book');
-    setDirections(DEFAULT_DIRECTIONS);
-    setVariants(3);
-    setError(null);
-  }
 
   return (
     <AppShell>
@@ -99,7 +60,7 @@ export default function HomePage() {
             <h1>Your books</h1>
             <p className="muted">Build, review and export your coloring-book image sets over time.</p>
           </div>
-          <button className="button" type="button" onClick={() => { handleReset(); setShowCreate(true); }}>＋ New book</button>
+          <button className="button" type="button" onClick={() => router.push('/books/new')}>＋ New book</button>
         </header>
 
         <section className="grid grid-4" style={{ marginBottom: 22 }}>
@@ -119,7 +80,7 @@ export default function HomePage() {
               <div className="empty-icon">▦</div>
               <h3>{search ? 'No matching books' : 'Your workspace is ready'}</h3>
               <p className="muted">{search ? 'Try another title.' : 'Create your first book and start with as many subjects as you have today.'}</p>
-              {!search ? <button className="button small" type="button" onClick={() => { handleReset(); setShowCreate(true); }}>Create a book</button> : null}
+              {!search ? <button className="button small" type="button" onClick={() => router.push('/books/new')}>Create a book</button> : null}
             </div>
           ) : (
             <div className="book-grid">
@@ -128,7 +89,7 @@ export default function HomePage() {
                 return <Link href={`/books/${book.id}`} className="book-card" key={book.id}>
                   <div className="row-between"><span className="status brand"><span className="status-dot" />Active</span><span className="micro">Updated {dateLabel(book.lastActivityAt)}</span></div>
                   <div className="book-card-title">{book.title}</div>
-                  <p className="muted">{book.description || 'No description yet.'}</p>
+                  {book.brand ? <span className="status neutral" style={{ alignSelf: 'flex-start' }}>{book.brand.name}</span> : null}
                   <div className="book-card-footer"><div className="book-progress" style={{ flex: 1 }}><div className="progress-label"><span>{book.progress.selectedCount} of {book.progress.subjectCount} final</span><strong>{percent}%</strong></div><div className="progress-track"><span style={{ width: `${percent}%` }} /></div></div><span className="button secondary small">Open →</span></div>
                 </Link>;
               })}
@@ -137,18 +98,6 @@ export default function HomePage() {
         </section>
       </div>
 
-      {showCreate ? <div className="modal-backdrop" role="presentation">
-        <form className="modal stack" onSubmit={createBook}>
-          <div className="modal-header"><div><div className="eyebrow">New book</div><h2>Create a persistent workspace</h2><p className="muted">You can add subjects today and continue another day.</p></div><button className="icon-button" type="button" aria-label="Close" onClick={() => setShowCreate(false)}>×</button></div>
-          <div className="field"><label htmlFor="book-title">Book title</label><input id="book-title" value={title} onChange={(event) => setTitle(event.target.value)} placeholder="Easy Fall Coloring Book" required /></div>
-          <div className="field"><label htmlFor="book-description">Description</label><input id="book-description" value={description} onChange={(event) => setDescription(event.target.value)} placeholder="A calm collection of simple fall objects" /></div>
-          <div className="field"><label htmlFor="book-audience">Audience</label><input id="book-audience" value={audience} onChange={(event) => setAudience(event.target.value)} placeholder="Senior-friendly adult coloring book" /></div>
-          <div className="field"><label htmlFor="book-directions">General directions</label><textarea id="book-directions" value={directions} onChange={(event) => setDirections(event.target.value)} /><small>Applied when prompts are prepared. You can edit this later.</small></div>
-          <div className="field"><label htmlFor="book-variants">Default variants</label><select id="book-variants" value={variants} onChange={(event) => setVariants(Number(event.target.value))}>{[1, 2, 3, 4, 5].map((value) => <option key={value} value={value}>{value} {value === 1 ? 'variant' : 'variants'}</option>)}</select></div>
-          {error ? <div className="notice danger">{error}</div> : null}
-          <div className="button-row" style={{ justifyContent: 'flex-end' }}><button className="button secondary" type="button" onClick={() => setShowCreate(false)}>Cancel</button><button className="button" type="submit" disabled={busy}>{busy ? <><span className="spinner" />Creating…</> : 'Create book'}</button></div>
-        </form>
-      </div> : null}
     </AppShell>
   );
 }

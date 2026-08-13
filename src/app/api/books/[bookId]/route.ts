@@ -16,9 +16,9 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ bo
     const body = await request.json() as Record<string, unknown>;
     const book = await updateBook(bookId, {
       title: typeof body.title === 'string' ? body.title : undefined,
-      description: body.description === null || typeof body.description === 'string' ? body.description : undefined,
       audience: body.audience === null || typeof body.audience === 'string' ? body.audience : undefined,
-      globalDirections: typeof body.globalDirections === 'string' ? body.globalDirections : undefined,
+      brandId: body.brandId === null || typeof body.brandId === 'string' ? body.brandId : undefined,
+      brandOverride: body.brandOverride === null || typeof body.brandOverride === 'string' ? body.brandOverride : undefined,
       defaultVariantCount: typeof body.defaultVariantCount === 'number' ? body.defaultVariantCount : undefined,
       outputProfile: typeof body.outputProfile === 'string' ? body.outputProfile : undefined,
     });
