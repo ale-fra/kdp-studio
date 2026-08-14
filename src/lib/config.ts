@@ -14,6 +14,11 @@ export const SVG_TRACE_TIMEOUT_MS = positiveInteger(process.env.SVG_TRACE_TIMEOU
 export const STORAGE_PREFIX = (process.env.KDP_STORAGE_PREFIX || 'kdp-image-studio').replace(/^\/+|\/+$/g, '') || 'kdp-image-studio';
 export const KDP_WIDTH = 2550;
 export const KDP_HEIGHT = 3300;
+// Keep the temporary raster sent to the tracer bounded independently from the
+// final KDP canvas. The default preserves the KDP portrait ratio at roughly
+// the native 1024px generation width without upscaling the generated content.
+export const SVG_TRACE_INPUT_WIDTH = positiveInteger(process.env.SVG_TRACE_INPUT_WIDTH, 1024);
+export const SVG_TRACE_INPUT_HEIGHT = positiveInteger(process.env.SVG_TRACE_INPUT_HEIGHT, 1328);
 
 export function clampVariantCount(value: unknown, fallback = DEFAULT_VARIANTS) {
   const parsed = typeof value === 'number' ? value : Number.parseInt(String(value || ''), 10);

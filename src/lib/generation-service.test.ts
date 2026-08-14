@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { buildCandidatePrompt, groupAutomaticGenerationSubjects, hasSignificantColor, isImageGenerationPendingStatus } from './generation-service';
+import sharp from 'sharp';
+import { KDP_HEIGHT, KDP_WIDTH, SVG_TRACE_INPUT_HEIGHT, SVG_TRACE_INPUT_WIDTH } from './config';
+import { buildCandidatePrompt, groupAutomaticGenerationSubjects, hasSignificantColor, isImageGenerationPendingStatus, normalizeImageForTracing } from './generation-service';
 
 test('keeps automatic generation groups subject-scoped', () => {
   const groups = groupAutomaticGenerationSubjects([
@@ -39,4 +41,17 @@ test('builds every candidate prompt from the canonical base and variant instruct
 test('flags colored pixels without rejecting grayscale anti-aliasing', () => {
   assert.equal(hasSignificantColor(Uint8Array.from([0, 0, 0, 255, 255, 255, 240, 20, 20]), 3), true);
   assert.equal(hasSignificantColor(Uint8Array.from([0, 0, 0, 128, 128, 128, 240, 240, 240]), 3), false);
+});
+
+test('bounds the temporary tracer raster separately from the KDP canvas', async () => {
+  const source = await sharp({
+    create: { width: 1024, height: 1024, channels: 3, background: '#ffffff' },
+  }).png().toBuffer();
+
+  const normalized = await normalizeImageForTracing(source);
+
+  assert.equal(normalized.width, SVG_TRACE_INPUT_WIDTH);
+  assert.equal(normalized.height, SVG_TRACE_INPUT_HEIGHT);
+  assert.ok(normalized.width < KDP_WIDTH);
+  assert.ok(normalized.height < KDP_HEIGHT);
 });

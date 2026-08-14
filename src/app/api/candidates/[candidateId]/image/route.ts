@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
 import { readStorageObject } from '@/lib/storage';
+import { candidateAssetPath } from '@/lib/candidate-image';
 
 export const runtime = 'nodejs';
 
@@ -13,9 +14,9 @@ function contentType(path: string | null) {
 
 export async function GET(_request: Request, { params }: { params: Promise<{ candidateId: string }> }) {
   const { candidateId } = await params;
-  const candidate = await prisma.kdpCandidate.findUnique({ where: { id: candidateId }, select: { normalizedPath: true, contentType: true } });
+  const candidate = await prisma.kdpCandidate.findUnique({ where: { id: candidateId }, select: { normalizedPath: true, vectorizationInputPath: true, status: true, contentType: true } });
   if (!candidate) return NextResponse.json({ error: 'Candidate not found.' }, { status: 404 });
-  const objectKey = candidate.normalizedPath;
+  const objectKey = candidateAssetPath(candidate);
   if (!objectKey) return NextResponse.json({ error: 'Image is not available.' }, { status: 404 });
   try {
     const object = await readStorageObject(objectKey);

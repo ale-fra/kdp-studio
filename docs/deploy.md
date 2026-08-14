@@ -43,9 +43,11 @@ environment. Add an external lifecycle rule that expires objects below
 `<KDP_STORAGE_PREFIX>/staging/` after 24 hours.
 
 Set `SVG_TRACE_ENDPOINT` to the server-side tracer URL, plus
-`SVG_TRACE_TIMEOUT_MS`, `SVG_TRACE_CONCURRENCY`, `SVG_TRACE_MAX_ATTEMPTS` and
-`SVG_TRACE_OPTIONS_JSON`. The tracer is called only by `kdp-worker`; it is not
-published through Caddy.
+`SVG_TRACE_TIMEOUT_MS`, `SVG_TRACE_CONCURRENCY`, `SVG_TRACE_MAX_ATTEMPTS`,
+`SVG_TRACE_INPUT_WIDTH`, `SVG_TRACE_INPUT_HEIGHT` and
+`SVG_TRACE_OPTIONS_JSON`. The default temporary tracer canvas is 1024 × 1328;
+it is independent from the final KDP canvas. The tracer is called only by
+`kdp-worker`; it is not published through Caddy.
 
 ## Release deployment
 

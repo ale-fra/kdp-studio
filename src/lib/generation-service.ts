@@ -1,6 +1,6 @@
 import sharp from 'sharp';
 import { prisma } from './prisma';
-import { KDP_HEIGHT, KDP_WIDTH, MAX_AUTO_ATTEMPTS, GENERATION_CONCURRENCY, WORKER_ID, clampVariantCount } from './config';
+import { MAX_AUTO_ATTEMPTS, GENERATION_CONCURRENCY, SVG_TRACE_INPUT_HEIGHT, SVG_TRACE_INPUT_WIDTH, WORKER_ID, clampVariantCount } from './config';
 import { createAiProvider } from './ai/openai-oauth';
 import { compileVariantPrompt, resolveCandidatePrompt } from './prompt-builder';
 import { candidateStoragePath, joinStorageKey, removeStorageObject, removeStoragePrefix, stagingStoragePath, writeStorageFile } from './storage';
@@ -56,10 +56,10 @@ async function generatedImageHasSignificantColor(buffer: Buffer) {
   return hasSignificantColor(raw.data, raw.info.channels);
 }
 
-async function normalizeImage(buffer: Buffer) {
+export async function normalizeImageForTracing(buffer: Buffer) {
   const normalized = await sharp(buffer)
     .flatten({ background: '#ffffff' })
-    .resize({ width: KDP_WIDTH, height: KDP_HEIGHT, fit: 'contain', background: '#ffffff' })
+    .resize({ width: SVG_TRACE_INPUT_WIDTH, height: SVG_TRACE_INPUT_HEIGHT, fit: 'contain', background: '#ffffff', withoutEnlargement: true })
     .toColourspace('srgb')
     .removeAlpha()
     .withMetadata({ density: 300 })
@@ -345,7 +345,7 @@ export async function processCandidate(candidate: Awaited<ReturnType<typeof clai
         prisma.kdpCandidate.update({ where: { id: candidate.id }, data: { status: 'succeeded', outputPath: null, normalizedPath, contentType: vectorized.contentType, width: vectorized.width, height: vectorized.height, bytes: vectorized.bytes, provider: generated.provider, model: generated.model, errorMessage: null, lockedAt: null, lockExpiresAt: null, workerId: null, vectorizationInputPath: null, vectorizationAvailableAt: null, vectorizationLockedAt: null, vectorizationLockExpiresAt: null, vectorizationWorkerId: null, vectorizationError: null } }),
       ]);
     } else {
-      const normalized = await normalizeImage(generated.buffer);
+      const normalized = await normalizeImageForTracing(generated.buffer);
       stagingPath = stagingStoragePath(candidate.subject.bookId, candidate.batchId, candidate.id, 'png');
       await writeStorageFile(stagingPath, normalized.buffer, 'image/png');
       if (!(await bookIsActive())) {

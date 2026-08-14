@@ -7,6 +7,7 @@ import { normalizeSubjectForComparison, parseSubjectInput, validateParsedSubject
 import { normalizeSubjectName, resolveCandidatePrompt, subjectSlug } from './prompt-builder';
 import { queuePromptPreparationForSubjects } from './prompt-service';
 import { bookStoragePath, bookStoragePaths, ensureStorage, removeStoragePrefix } from './storage';
+import { candidateImageUrl } from './candidate-image';
 import type { InputFormat, ImportMode, ParseResult, ParsedSubject } from './types';
 
 function jsonValue(value: unknown): Prisma.InputJsonValue {
@@ -398,13 +399,13 @@ export async function getBookDetail(bookId: string) {
       // Keep promptUsed as the immutable historical request, while exposing
       // a compiled working prompt for legacy candidates in Generate more.
       workingPrompt: resolveCandidatePrompt(candidate),
-      imageUrl: candidate.normalizedPath ? `/api/candidates/${candidate.id}/image` : null,
+      imageUrl: candidateImageUrl(candidate),
     })),
     finalSelection: subject.finalSelection ? {
       ...subject.finalSelection,
       candidate: {
         ...subject.finalSelection.candidate,
-        imageUrl: subject.finalSelection.candidate.normalizedPath ? `/api/candidates/${subject.finalSelection.candidate.id}/image` : null,
+        imageUrl: candidateImageUrl(subject.finalSelection.candidate),
       },
     } : null,
   }));

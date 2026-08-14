@@ -91,8 +91,10 @@ position,subject,constraints,variant_notes
    and image-generation retries have finished. SVG conversion may continue in
    the background while the next subject is prepared. With a raster provider,
    observe the candidate move through **Converting to SVG**; the temporary
-   `staging/<book-id>/.../input.png` object must disappear after a successful
-   conversion and the candidate must expose an SVG image.
+   `staging/<book-id>/.../input.png` object must be visible in the review
+   gallery as a temporary preview while **Converting to SVG** is shown. After
+   successful conversion the staging object must disappear, the preview must
+   refresh to the SVG image and the candidate must expose the SVG asset.
 5. Open Prompt studio while the worker runs and inspect the generated prompt
    for the brand traits and book override. Edit the brand profile and confirm
    that existing revisions still show the old source directions; re-preparing

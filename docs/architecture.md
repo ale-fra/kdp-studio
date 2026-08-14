@@ -28,7 +28,17 @@ object store. Raster output is staged temporarily under `staging/<book-id>` so
 the separate SVG queue can resume after a worker restart; the staging object is
 deleted after the SVG is committed. Permanent candidate assets are SVGs under
 the Book prefix, and exports are ZIP objects in the same private bucket. The
-browser never calls the OAuth bridge, tracer service or MinIO directly.
+browser never calls the OAuth bridge, tracer service or MinIO directly. During
+conversion, the browser may request the server-side candidate-image route,
+which reads the staged PNG as a temporary review preview; once the SVG is
+committed, the same cache-busted candidate URL serves the permanent SVG.
+
+Before upload to the tracer, the worker normalizes the temporary PNG to the
+bounded `SVG_TRACE_INPUT_WIDTH` × `SVG_TRACE_INPUT_HEIGHT` canvas (defaults to
+1024 × 1328, preserving the KDP portrait ratio at the native generation
+width). The generated content is never enlarged for tracing. `KDP_WIDTH` and
+`KDP_HEIGHT` remain final-output metadata defaults and do not determine the
+tracer input size.
 
 The S3 client is configured server-side through `KDP_STORAGE_*`. The bucket is
 pre-provisioned and not created by the application. A lifecycle rule should

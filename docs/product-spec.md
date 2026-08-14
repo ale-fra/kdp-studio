@@ -168,11 +168,16 @@ sent to the image provider, compiled from the canonical prompt and its variant
 instruction. Older full-prompt revisions remain replayable.
 
 Raster candidates pass through a user-facing **Converting to SVG** state before
-they become reviewable. The worker stages the normalized PNG in MinIO, sends it
-to the server-side tracer, validates the raw `image/svg+xml` response and then
-stores only the SVG as the permanent candidate asset. Tracer retries and lease
-recovery are independent from image-generation retries; a failed conversion
-does not silently fall back to a raster candidate.
+they become reviewable. The worker stages the normalized PNG in MinIO and the
+server-side candidate-image route exposes that staging object as a read-only
+preview while conversion is in progress, so the publisher does not have to
+wait without visual feedback. The worker sends the PNG to the server-side
+tracer, validates the raw `image/svg+xml` response and then stores only the SVG
+as the permanent candidate asset. Tracer retries and lease recovery are
+independent from image-generation retries; a failed conversion does not
+silently fall back to a raster candidate.
+The temporary PNG uses a bounded tracer canvas and is not enlarged to the
+final KDP pixel canvas before tracing.
 
 ### Final selection
 
@@ -379,6 +384,7 @@ The primary work surface is a professional review gallery:
 
 - subjects grouped clearly;
 - candidates displayed side by side;
+- a temporary staging preview while a raster candidate is being converted to SVG;
 - image zoom/lightbox;
 - prompt and generation details;
 - filters for incomplete subjects;
