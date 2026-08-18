@@ -419,7 +419,7 @@ export async function listBooks() {
   const books = await prisma.kdpBook.findMany({
     where: { status: { notIn: ['archived', 'deleting'] } },
     orderBy: { lastActivityAt: 'desc' },
-    include: { brand: { select: { id: true, name: true } }, subjects: { select: { id: true, status: true, finalSelection: { select: { id: true } }, candidates: { select: { id: true, status: true } } } }, exports: { orderBy: { version: 'desc' }, take: 1, select: { id: true, version: true, createdAt: true, includedCount: true, missingCount: true } } },
+    include: { brand: { select: { id: true, name: true } }, subjects: { select: { id: true, status: true, finalSelection: { select: { id: true } }, candidates: { select: { id: true, status: true } } } }, exports: { orderBy: { version: 'desc' }, take: 1, select: { id: true, version: true, exportMode: true, createdAt: true, includedCount: true, missingCount: true } } },
   });
   return books.map((book) => ({
     ...withoutLegacyBookFields(book),

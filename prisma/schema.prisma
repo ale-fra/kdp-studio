@@ -297,6 +297,7 @@ model KdpExport {
   book           KdpBook         @relation(fields: [bookId], references: [id], onDelete: Cascade)
   version        Int
   status         String          @default("completed")
+  exportMode     String          @default("finals")
   profile        String          @default("clean_line_art")
   archivePath    String
   manifest       Json
@@ -328,7 +329,7 @@ model KdpExportItem {
   height      Int
   createdAt   DateTime     @default(now())
 
-  @@unique([exportId, subjectId])
+  @@unique([exportId, candidateId])
   @@index([subjectId, createdAt])
   @@schema("kdp_image_studio")
 }

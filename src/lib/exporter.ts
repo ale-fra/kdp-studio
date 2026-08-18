@@ -10,21 +10,73 @@ type ManifestEntry = {
   slug: string;
   candidateId: string;
   batchId: string;
+  batchName: string;
   fileName: string;
   format: 'svg';
+  exportMode: ExportMode;
+  isFinal: boolean;
   prompt: string;
   width: number;
   height: number;
 };
 
-export async function createBookExport(bookId: string, profile = 'clean_line_art') {
+export type ExportMode = 'finals' | 'all';
+
+type ExportCandidateRecord = {
+  id: string;
+  batchId: string;
+  variantNumber: number;
+  promptUsed: string;
+  status: string;
+  normalizedPath: string | null;
+  width: number | null;
+  height: number | null;
+  batch: { name: string };
+};
+
+type ExportSubjectRecord = {
+  id: string;
+  position: number;
+  rawSubject: string;
+  slug: string;
+  candidates: ExportCandidateRecord[];
+  finalSelection: { candidateId: string; candidate: ExportCandidateRecord } | null;
+};
+
+export function normalizeExportMode(value: unknown): ExportMode {
+  if (value === undefined || value === null || value === 'finals') return 'finals';
+  if (value === 'all') return 'all';
+  throw new Error('Export mode must be either finals or all.');
+}
+
+function isExportableCandidate(candidate: ExportCandidateRecord) {
+  return candidate.status === 'succeeded' && Boolean(candidate.normalizedPath);
+}
+
+export function getExportableCandidates(subject: ExportSubjectRecord, exportMode: ExportMode) {
+  const candidates = exportMode === 'all'
+    ? subject.candidates
+    : subject.finalSelection ? [subject.finalSelection.candidate] : [];
+  const seen = new Set<string>();
+  return candidates.filter((candidate) => {
+    if (seen.has(candidate.id) || !isExportableCandidate(candidate)) return false;
+    seen.add(candidate.id);
+    return true;
+  });
+}
+
+export async function createBookExport(bookId: string, profile = 'clean_line_art', requestedExportMode: unknown = 'finals') {
+  const exportMode = normalizeExportMode(requestedExportMode);
   const book = await prisma.kdpBook.findUnique({
     where: { id: bookId },
     include: {
       brand: { select: { id: true, name: true, artDirectorPrompt: true } },
       subjects: {
         orderBy: { position: 'asc' },
-        include: { finalSelection: { include: { candidate: true } } },
+        include: {
+          finalSelection: { include: { candidate: { include: { batch: true } } } },
+          candidates: { orderBy: { createdAt: 'asc' }, include: { batch: true } },
+        },
       },
       imports: { orderBy: { createdAt: 'asc' } },
     },
@@ -32,39 +84,57 @@ export async function createBookExport(bookId: string, profile = 'clean_line_art
   if (!book) throw new Error('Book not found.');
   if (book.status !== 'active') throw new Error('This book is not available for export.');
 
-  const missing = book.subjects.filter((subject) => !subject.finalSelection || subject.finalSelection.candidate.status !== 'succeeded' || !subject.finalSelection.candidate.normalizedPath);
+  const missing = book.subjects.filter((subject) => getExportableCandidates(subject, exportMode).length === 0);
   const entries: Array<{ path: string; bytes: Buffer; manifest: ManifestEntry; subjectId: string; candidateId: string }> = [];
 
   for (const subject of book.subjects) {
-    const candidate = subject.finalSelection?.candidate;
-    if (!candidate?.normalizedPath || candidate.status !== 'succeeded') continue;
-    const bytes = await readStorageFile(candidate.normalizedPath);
-    const metadata = await sharp(bytes).metadata();
-    const fileName = 'final.svg';
-    entries.push({
-      path: `${String(subject.position).padStart(3, '0')}-${safeDownloadName(subject.slug)}/${fileName}`,
-      bytes,
-      subjectId: subject.id,
-      candidateId: candidate.id,
-      manifest: {
-        position: subject.position,
-        subject: subject.rawSubject,
-        slug: subject.slug,
+    for (const candidate of getExportableCandidates(subject, exportMode)) {
+      if (!candidate.normalizedPath) continue;
+      const bytes = await readStorageFile(candidate.normalizedPath);
+      const metadata = await sharp(bytes).metadata();
+      const fileName = exportMode === 'finals'
+        ? 'final.svg'
+        : `variant-${String(candidate.variantNumber).padStart(2, '0')}.svg`;
+      const subjectPath = `${String(subject.position).padStart(3, '0')}-${safeDownloadName(subject.slug)}`;
+      const path = exportMode === 'finals'
+        ? `${subjectPath}/${fileName}`
+        : `${subjectPath}/candidates/batch-${safeDownloadName(candidate.batchId)}/${fileName}`;
+      entries.push({
+        path,
+        bytes,
+        subjectId: subject.id,
         candidateId: candidate.id,
-        batchId: candidate.batchId,
-        fileName,
-        format: 'svg',
-        prompt: candidate.promptUsed,
-        width: metadata.width || KDP_WIDTH,
-        height: metadata.height || KDP_HEIGHT,
-      },
-    });
+        manifest: {
+          position: subject.position,
+          subject: subject.rawSubject,
+          slug: subject.slug,
+          candidateId: candidate.id,
+          batchId: candidate.batchId,
+          batchName: candidate.batch.name,
+          fileName,
+          format: 'svg',
+          exportMode,
+          isFinal: subject.finalSelection?.candidateId === candidate.id,
+          prompt: candidate.promptUsed,
+          width: metadata.width || candidate.width || KDP_WIDTH,
+          height: metadata.height || candidate.height || KDP_HEIGHT,
+        },
+      });
+    }
   }
-  if (!entries.length) throw new Error('Choose at least one final image before exporting.');
+  if (!entries.length) {
+    throw new Error(exportMode === 'all'
+      ? 'Generate at least one succeeded image before exporting all candidates.'
+      : 'Choose at least one final image before exporting.');
+  }
 
   const latest = await prisma.kdpExport.findFirst({ where: { bookId }, orderBy: { version: 'desc' }, select: { version: true } });
   const version = (latest?.version || 0) + 1;
-  const missingSubjects = missing.map((subject) => ({ position: subject.position, subject: subject.rawSubject, reason: 'No final image selected' }));
+  const missingSubjects = missing.map((subject) => ({
+    position: subject.position,
+    subject: subject.rawSubject,
+    reason: exportMode === 'all' ? 'No succeeded candidate with a converted SVG' : subject.finalSelection ? 'Final image is not ready as an SVG' : 'No final image selected',
+  }));
   const manifest = {
     version,
     bookId,
@@ -72,6 +142,7 @@ export async function createBookExport(bookId: string, profile = 'clean_line_art
     brand: book.brand ? { id: book.brand.id, name: book.brand.name } : null,
     brandOverride: book.brandOverride,
     generatedAt: new Date().toISOString(),
+    exportMode,
     profile,
     includedCount: entries.length,
     missingCount: missing.length,
@@ -83,6 +154,14 @@ export async function createBookExport(bookId: string, profile = 'clean_line_art
     subject: subject.rawSubject,
     selectedCandidateId: subject.finalSelection?.candidateId || null,
     selectedPrompt: subject.finalSelection?.candidate.promptUsed || null,
+    candidates: subject.candidates.map((candidate) => ({
+      candidateId: candidate.id,
+      batchId: candidate.batchId,
+      batchName: candidate.batch.name,
+      variantNumber: candidate.variantNumber,
+      status: candidate.status,
+      prompt: candidate.promptUsed,
+    })),
   }));
   const sources = book.imports.map((input) => ({ id: input.id, format: input.sourceFormat, createdAt: input.createdAt, sourceText: input.sourceText, detectedDirections: input.detectedDirections }));
 
@@ -98,6 +177,7 @@ export async function createBookExport(bookId: string, profile = 'clean_line_art
     audience: book.audience,
     brand: book.brand,
     brandOverride: book.brandOverride,
+    exportMode,
     profile,
   }, null, 2));
   const archive = Buffer.from(zipSync(archiveEntries, { level: 6 }));
@@ -109,7 +189,7 @@ export async function createBookExport(bookId: string, profile = 'clean_line_art
 
     const record = await prisma.$transaction(async (tx) => {
       const created = await tx.kdpExport.create({
-        data: { bookId, version, status: 'completed', profile, archivePath, manifest, includedCount: entries.length, missingCount: missing.length, bytes: archive.length },
+        data: { bookId, version, status: 'completed', exportMode, profile, archivePath, manifest, includedCount: entries.length, missingCount: missing.length, bytes: archive.length },
       });
       await tx.kdpExportItem.createMany({ data: entries.map((entry) => ({ exportId: created.id, subjectId: entry.subjectId, candidateId: entry.candidateId, position: entry.manifest.position, subjectName: entry.manifest.subject, slug: entry.manifest.slug, fileName: entry.manifest.fileName, prompt: entry.manifest.prompt, width: entry.manifest.width, height: entry.manifest.height })) });
       await tx.kdpBook.update({ where: { id: bookId }, data: { lastActivityAt: new Date() } });

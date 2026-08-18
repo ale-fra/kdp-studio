@@ -26,7 +26,9 @@ exports. Do not modify or reuse YYC Studio code or tables.
 - Reusable brand/author style profiles with optional book-specific overrides.
 - One final selection per subject; previous candidates remain available.
 - Partial, versioned exports are allowed at any time and never overwrite an
-  earlier export.
+  earlier export. The publisher can export final selections only or all
+  successfully converted candidates; the chosen mode is stored in the
+  snapshot manifest.
 - Future composition/background/frame and Canva-oriented export are planned
   extension points; do not claim Canva import compatibility until verified
   against the actual Canva workflow.

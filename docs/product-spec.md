@@ -188,11 +188,19 @@ reproducible.
 
 ### Export
 
-A versioned snapshot of the current final selections.
+A versioned snapshot of the book images selected for one export mode. The
+publisher can choose between:
+
+- **Final images only** — the current final selection for each subject;
+- **All generated images** — every successfully converted candidate, including
+  candidates that are not marked as final.
+
+Candidates that are failed or still converting are not exportable. The export
+records the chosen mode and reports subjects without an exportable image.
 
 It can be partial or complete and contains:
 
-- selected final images;
+- selected images for the chosen export mode;
 - project/book metadata;
 - prompt metadata;
 - original source data;
@@ -433,14 +441,17 @@ The publisher can export whenever useful:
 - after the whole book is complete;
 - repeatedly after later changes.
 
-An export includes only subjects with a final selection. Missing subjects are
-reported in the manifest and in the UI.
+The default export includes only subjects with a final selection. The user can
+explicitly choose **All generated images** to include every successfully
+converted candidate, even when it is not final. Failed or still-converting
+candidates are omitted. Missing subjects are reported in the manifest and in
+the UI for either mode.
 
 The export screen must show a preview:
 
 - included subject count;
 - missing subject count;
-- selected image list;
+- exported image list;
 - output profile;
 - export version;
 - warnings.
@@ -507,6 +518,7 @@ must not be assumed without testing.
 ### Export
 
 - I can export partial progress.
+- I can export all successfully generated candidates, not only final selections.
 - I can export the book again after changes.
 - I can download previous export versions.
 - I can inspect the prompts and source metadata associated with an export.
