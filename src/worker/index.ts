@@ -76,7 +76,7 @@ async function main() {
   process.exit(0);
 }
 
-if (process.argv[1]?.endsWith('src/worker/index.ts')) void main().catch((error) => {
+void main().catch((error) => {
   console.error('KDP worker startup failed:', error instanceof Error ? error.message : error);
   process.exit(1);
 });
