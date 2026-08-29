@@ -230,8 +230,9 @@ places each image centered with uniform scaling, without stretching or
 cropping. If the selected page ratio and raster ratio differ, the PDF keeps
 the resulting white margin. The export dialog accepts `px`, `in`, `mm` and
 `cm`; physical-unit PNG sizes use the project raster density of approximately
-178 DPI. The SVG, PNG and PDF are all delivery views of the same immutable
-export snapshot.
+178 DPI. Changing units converts both displayed dimensions while preserving
+the same physical page size. The SVG, PNG and PDF are all delivery views of
+the same immutable export snapshot.
 
 ## 5. Complete user flow
 

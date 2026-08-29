@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { DEFAULT_EXPORT_SIZE, EXPORT_PAGE_DPI, normalizeExportSize, resolveExportSize } from './export-size';
+import { convertExportSize, DEFAULT_EXPORT_SIZE, EXPORT_PAGE_DPI, formatExportSizeValue, normalizeExportSize, resolveExportSize } from './export-size';
 
 test('uses the Canva screenshot dimensions as the default export size', () => {
   const size = resolveExportSize();
@@ -28,6 +28,24 @@ test('converts px, mm and cm inputs to the same raster and PDF dimensions', () =
     assert.ok(Math.abs(size.widthPoints - inches.widthPoints) < 0.01);
     assert.ok(Math.abs(size.heightPoints - inches.heightPoints) < 0.01);
   }
+});
+
+test('converts displayed values when switching units', () => {
+  const pixels = convertExportSize(DEFAULT_EXPORT_SIZE, 'px');
+  assert.deepEqual(pixels, { width: 1533, height: 2000, unit: 'px' });
+
+  const millimeters = convertExportSize(DEFAULT_EXPORT_SIZE, 'mm');
+  assert.ok(Math.abs(millimeters.width - 219.075) < 0.000001);
+  assert.ok(Math.abs(millimeters.height - 285.75) < 0.000001);
+
+  const centimeters = convertExportSize(millimeters, 'cm');
+  assert.ok(Math.abs(centimeters.width - 21.9075) < 0.000001);
+  assert.ok(Math.abs(centimeters.height - 28.575) < 0.000001);
+
+  const inches = convertExportSize(pixels, 'in');
+  assert.deepEqual(inches, DEFAULT_EXPORT_SIZE);
+  assert.equal(formatExportSizeValue(pixels.width, 'px'), '1533');
+  assert.equal(formatExportSizeValue(millimeters.width, 'mm'), '219.075');
 });
 
 test('rejects missing, invalid or unsupported export dimensions', () => {

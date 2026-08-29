@@ -122,7 +122,8 @@ position,subject,constraints,variant_notes
    sidecars. Confirm that the default page size is 1533×2000 px (8.625×11.25
    in) and uses the frame; in all mode, variant numbers are included in both
    filenames. Change the selector to px, mm and cm on separate disposable
-   exports and confirm the page raster and PDF use the selected dimensions.
+   exports and confirm width and height are converted rather than left at the
+   same numeric values, while the page raster and PDF use the selected dimensions.
    Open the PDF with `pdfinfo`, confirm its page count matches the number of
    PNGs, confirm its physical page size matches the selection, and render
    representative pages with `pdftoppm` to verify that the frame and artwork

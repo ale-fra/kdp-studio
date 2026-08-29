@@ -31,8 +31,9 @@ exports. Do not modify or reuse YYC Studio code or tables.
   snapshot manifest.
 - Each new export contains clean SVGs under `svg/` and matched framed PNG pages
   under `pages/` using the `canva_7x9_frame` profile. The export dialog
-  defaults to 8.625×11.25 in and accepts px, in, mm or cm; the selected size
-  drives both PNG and PDF pages. The PNG package is intended for Canva
+  defaults to 8.625×11.25 in and accepts px, in, mm or cm; changing units
+  converts both displayed dimensions while preserving the same physical size.
+  The selected size drives both PNG and PDF pages. The PNG package is intended for Canva
   placement, plus a versioned book-level PDF with one page per PNG. Do not
   claim editable Canva SVG compatibility until it is verified against the
   actual Canva workflow.

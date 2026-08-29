@@ -59,6 +59,31 @@ function toInches(value: number, unit: ExportSizeUnit, defaultPixels: number, de
   return value;
 }
 
+function fromInches(value: number, unit: ExportSizeUnit, defaultPixels: number, defaultInches: number) {
+  if (unit === 'px') return value / defaultInches * defaultPixels;
+  if (unit === 'mm') return value * 25.4;
+  if (unit === 'cm') return value * 2.54;
+  return value;
+}
+
+export function convertExportSize(value: unknown, targetUnit: ExportSizeUnit): ExportSize {
+  const normalized = normalizeExportSize(value);
+  if (!isExportSizeUnit(targetUnit)) throw new Error('Export size units must be px, in, mm or cm.');
+
+  const widthInches = toInches(normalized.width, normalized.unit, DEFAULT_PAGE_WIDTH_PX, DEFAULT_EXPORT_SIZE.width);
+  const heightInches = toInches(normalized.height, normalized.unit, DEFAULT_PAGE_HEIGHT_PX, DEFAULT_EXPORT_SIZE.height);
+  return {
+    width: fromInches(widthInches, targetUnit, DEFAULT_PAGE_WIDTH_PX, DEFAULT_EXPORT_SIZE.width),
+    height: fromInches(heightInches, targetUnit, DEFAULT_PAGE_HEIGHT_PX, DEFAULT_EXPORT_SIZE.height),
+    unit: targetUnit,
+  };
+}
+
+export function formatExportSizeValue(value: number, unit: ExportSizeUnit) {
+  const decimals = unit === 'px' ? 2 : 6;
+  return Number(value.toFixed(decimals)).toString();
+}
+
 export function resolveExportSize(value: unknown = undefined): ResolvedExportSize {
   const normalized = normalizeExportSize(value);
   const widthInches = toInches(normalized.width, normalized.unit, DEFAULT_PAGE_WIDTH_PX, DEFAULT_EXPORT_SIZE.width);
