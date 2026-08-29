@@ -21,6 +21,7 @@ type ManifestEntry = {
 };
 
 export type ExportMode = 'finals' | 'all';
+export const EXPORT_DOWNLOAD_DIRECTORY = 'download';
 
 type ExportCandidateRecord = {
   id: string;
@@ -65,6 +66,24 @@ export function getExportableCandidates(subject: ExportSubjectRecord, exportMode
   });
 }
 
+export function buildExportFileName(
+  sequence: number,
+  subject: Pick<ExportSubjectRecord, 'position' | 'rawSubject' | 'slug'>,
+  candidate: Pick<ExportCandidateRecord, 'variantNumber'>,
+  exportMode: ExportMode,
+) {
+  const subjectName = safeDownloadName(
+    subject.slug.trim() || subject.rawSubject.trim() || `subject-${subject.position}`,
+    `subject-${subject.position}`,
+  );
+  const variantSuffix = exportMode === 'all' ? `-v${String(candidate.variantNumber).padStart(2, '0')}` : '';
+  return `${String(sequence).padStart(3, '0')}-${subjectName}${variantSuffix}.svg`;
+}
+
+export function buildExportArchivePath(fileName: string) {
+  return `${EXPORT_DOWNLOAD_DIRECTORY}/${fileName}`;
+}
+
 export async function createBookExport(bookId: string, profile = 'clean_line_art', requestedExportMode: unknown = 'finals') {
   const exportMode = normalizeExportMode(requestedExportMode);
   const book = await prisma.kdpBook.findUnique({
@@ -86,19 +105,16 @@ export async function createBookExport(bookId: string, profile = 'clean_line_art
 
   const missing = book.subjects.filter((subject) => getExportableCandidates(subject, exportMode).length === 0);
   const entries: Array<{ path: string; bytes: Buffer; manifest: ManifestEntry; subjectId: string; candidateId: string }> = [];
+  let sequence = 0;
 
   for (const subject of book.subjects) {
     for (const candidate of getExportableCandidates(subject, exportMode)) {
       if (!candidate.normalizedPath) continue;
+      sequence += 1;
       const bytes = await readStorageFile(candidate.normalizedPath);
       const metadata = await sharp(bytes).metadata();
-      const fileName = exportMode === 'finals'
-        ? 'final.svg'
-        : `variant-${String(candidate.variantNumber).padStart(2, '0')}.svg`;
-      const subjectPath = `${String(subject.position).padStart(3, '0')}-${safeDownloadName(subject.slug)}`;
-      const path = exportMode === 'finals'
-        ? `${subjectPath}/${fileName}`
-        : `${subjectPath}/candidates/batch-${safeDownloadName(candidate.batchId)}/${fileName}`;
+      const fileName = buildExportFileName(sequence, subject, candidate, exportMode);
+      const path = buildExportArchivePath(fileName);
       entries.push({
         path,
         bytes,
@@ -135,20 +151,6 @@ export async function createBookExport(bookId: string, profile = 'clean_line_art
     subject: subject.rawSubject,
     reason: exportMode === 'all' ? 'No succeeded candidate with a converted SVG' : subject.finalSelection ? 'Final image is not ready as an SVG' : 'No final image selected',
   }));
-  const manifest = {
-    version,
-    bookId,
-    bookTitle: book.title,
-    brand: book.brand ? { id: book.brand.id, name: book.brand.name } : null,
-    brandOverride: book.brandOverride,
-    generatedAt: new Date().toISOString(),
-    exportMode,
-    profile,
-    includedCount: entries.length,
-    missingCount: missing.length,
-    subjects: entries.map((entry) => entry.manifest),
-    missingSubjects,
-  };
   const prompts = book.subjects.map((subject) => ({
     position: subject.position,
     subject: subject.rawSubject,
@@ -163,23 +165,42 @@ export async function createBookExport(bookId: string, profile = 'clean_line_art
       prompt: candidate.promptUsed,
     })),
   }));
-  const sources = book.imports.map((input) => ({ id: input.id, format: input.sourceFormat, createdAt: input.createdAt, sourceText: input.sourceText, detectedDirections: input.detectedDirections }));
+  const sources = book.imports.map((input) => ({
+    id: input.id,
+    format: input.sourceFormat,
+    createdAt: input.createdAt.toISOString(),
+    sourceText: input.sourceText,
+    detectedDirections: input.detectedDirections,
+  }));
+  const manifest = {
+    version,
+    bookId,
+    bookTitle: book.title,
+    brand: book.brand ? { id: book.brand.id, name: book.brand.name } : null,
+    brandOverride: book.brandOverride,
+    generatedAt: new Date().toISOString(),
+    exportMode,
+    profile,
+    includedCount: entries.length,
+    missingCount: missing.length,
+    subjects: entries.map((entry) => entry.manifest),
+    missingSubjects,
+    prompts,
+    sources,
+    book: {
+      id: book.id,
+      title: book.title,
+      audience: book.audience,
+      brand: book.brand,
+      brandOverride: book.brandOverride,
+      exportMode,
+      profile,
+    },
+  };
 
   const archiveEntries: Record<string, Uint8Array> = {};
   for (const entry of entries) archiveEntries[entry.path] = entry.bytes;
-  const root = safeDownloadName(book.title) || 'book';
-  archiveEntries['_metadata/manifest.json'] = Buffer.from(JSON.stringify(manifest, null, 2));
-  archiveEntries['_metadata/prompts.json'] = Buffer.from(JSON.stringify(prompts, null, 2));
-  archiveEntries['_metadata/sources.json'] = Buffer.from(JSON.stringify(sources, null, 2));
-  archiveEntries['_metadata/book.json'] = Buffer.from(JSON.stringify({
-    id: book.id,
-    title: book.title,
-    audience: book.audience,
-    brand: book.brand,
-    brandOverride: book.brandOverride,
-    exportMode,
-    profile,
-  }, null, 2));
+  const root = safeDownloadName(book.title, 'book');
   const archive = Buffer.from(zipSync(archiveEntries, { level: 6 }));
   const archivePath = joinStorageKey(exportStoragePath(bookId), `${root}-v${version}.zip`);
   try {

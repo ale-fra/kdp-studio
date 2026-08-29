@@ -208,6 +208,12 @@ It can be partial or complete and contains:
 - export settings;
 - version and timestamp.
 
+The delivery ZIP has one `download/` directory containing only SVG files. Each
+file receives a sequential numeric prefix and a subject-based name; in
+all-generated-images mode the variant number is included as well. Prompt,
+source and book metadata remain part of the versioned export snapshot rather
+than being emitted as sidecar files in the delivery package.
+
 ## 5. Complete user flow
 
 ### 5.1 Dashboard

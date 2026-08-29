@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { getExportableCandidates, normalizeExportMode, type ExportMode } from './exporter';
+import { buildExportArchivePath, buildExportFileName, getExportableCandidates, normalizeExportMode, type ExportMode } from './exporter';
 
 function candidate(id: string, overrides: Partial<Parameters<typeof getExportableCandidates>[0]['candidates'][number]> = {}) {
   return {
@@ -58,4 +58,13 @@ test('export mode defaults to finals and rejects unknown values', () => {
   assert.equal(normalizeExportMode(undefined), 'finals');
   assert.equal(normalizeExportMode('all'), 'all' satisfies ExportMode);
   assert.throws(() => normalizeExportMode('selected'), /finals or all/);
+});
+
+test('builds a flat numbered SVG download path for both export modes', () => {
+  const finalCandidate = candidate('final');
+  const subjectRecord = subject([finalCandidate], finalCandidate);
+
+  assert.equal(buildExportFileName(1, subjectRecord, finalCandidate, 'finals'), '001-one-pumpkin.svg');
+  assert.equal(buildExportArchivePath('001-one-pumpkin.svg'), 'download/001-one-pumpkin.svg');
+  assert.equal(buildExportFileName(2, subjectRecord, { variantNumber: 2 }, 'all'), '002-one-pumpkin-v02.svg');
 });

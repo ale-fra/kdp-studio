@@ -238,6 +238,6 @@ export async function removeStoragePrefix(prefix: string) {
   await configuredBackend().removePrefix(assertStoragePrefix(prefix));
 }
 
-export function safeDownloadName(value: string) {
-  return value.replace(/[^a-zA-Z0-9._-]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 120) || 'download.zip';
+export function safeDownloadName(value: string, fallback = 'download.zip') {
+  return value.replace(/[^a-zA-Z0-9._-]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 120) || fallback;
 }
