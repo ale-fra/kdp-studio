@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { buildExportArchivePath, buildExportFileName, getExportableCandidates, normalizeExportMode, type ExportMode } from './exporter';
+import { unzipSync, zipSync } from 'fflate';
+import { buildExportArchiveEntries, buildExportArchivePath, buildExportFileName, buildPageArchivePath, buildPageFileName, buildPdfArchivePath, buildPdfFileName, buildSvgArchivePath, getExportableCandidates, normalizeExportMode, type ExportMode } from './exporter';
 
 function candidate(id: string, overrides: Partial<Parameters<typeof getExportableCandidates>[0]['candidates'][number]> = {}) {
   return {
@@ -60,11 +61,32 @@ test('export mode defaults to finals and rejects unknown values', () => {
   assert.throws(() => normalizeExportMode('selected'), /finals or all/);
 });
 
-test('builds a flat numbered SVG download path for both export modes', () => {
+test('builds matched SVG and page paths for both export modes', () => {
   const finalCandidate = candidate('final');
   const subjectRecord = subject([finalCandidate], finalCandidate);
 
   assert.equal(buildExportFileName(1, subjectRecord, finalCandidate, 'finals'), '001-one-pumpkin.svg');
-  assert.equal(buildExportArchivePath('001-one-pumpkin.svg'), 'download/001-one-pumpkin.svg');
+  assert.equal(buildSvgArchivePath('001-one-pumpkin.svg'), 'svg/001-one-pumpkin.svg');
+  assert.equal(buildPageFileName('001-one-pumpkin.svg'), '001-one-pumpkin.png');
+  assert.equal(buildPageArchivePath('001-one-pumpkin.svg'), 'pages/001-one-pumpkin.png');
+  assert.equal(buildPdfFileName('Winter Animals', 3), 'Winter-Animals-v3.pdf');
+  assert.equal(buildPdfArchivePath('Winter-Animals-v3.pdf'), 'Winter-Animals-v3.pdf');
+  assert.equal(buildExportArchivePath('001-one-pumpkin.svg'), 'svg/001-one-pumpkin.svg');
   assert.equal(buildExportFileName(2, subjectRecord, { variantNumber: 2 }, 'all'), '002-one-pumpkin-v02.svg');
+});
+
+test('builds a ZIP delivery with matched folders and a book PDF', () => {
+  const entries = buildExportArchiveEntries([{
+    svgPath: 'svg/001-one-pumpkin.svg',
+    pagePath: 'pages/001-one-pumpkin.png',
+    svgBytes: Buffer.from('<svg />'),
+    pageBytes: Buffer.from('png'),
+  }]);
+  entries['book-v1.pdf'] = Buffer.from('%PDF-1.4');
+  const archive = unzipSync(Buffer.from(zipSync(entries)));
+
+  assert.deepEqual(Object.keys(archive).sort(), ['book-v1.pdf', 'pages/001-one-pumpkin.png', 'svg/001-one-pumpkin.svg']);
+  assert.equal(Buffer.from(archive['svg/001-one-pumpkin.svg']).toString(), '<svg />');
+  assert.equal(Buffer.from(archive['pages/001-one-pumpkin.png']).toString(), 'png');
+  assert.equal(Buffer.from(archive['book-v1.pdf']).toString(), '%PDF-1.4');
 });

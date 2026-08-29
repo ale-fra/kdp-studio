@@ -27,5 +27,5 @@ npm run db:generate
 npm run db:deploy
 npm run build
 ln -sfn "$RELEASE_DIR" "$CURRENT_LINK"
-pm2 reload "$CURRENT_LINK/ecosystem.config.cjs" --update-env
+pm2 startOrReload "$CURRENT_LINK/ecosystem.config.cjs" --update-env
 echo "Deployed $COMMIT"

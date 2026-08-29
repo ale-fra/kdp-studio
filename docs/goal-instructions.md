@@ -24,8 +24,11 @@ The product is centered on persistent Books, not Runs and not a fixed batch:
   deleting alternatives;
 - allow partial exports and repeated immutable export versions at any time;
 - keep whole-book deletion explicit and confirmed;
-- keep future background/frame/composition and Canva-oriented output as
-  extension points, and verify Canva compatibility before claiming it.
+- export clean SVGs under `svg/`, matched framed PNG pages under `pages/`, and
+  a versioned book-level PDF with the same page order and selected dimensions.
+  The export-size default is 8.625×11.25 in (1533×2000 px), with px, in, mm
+  and cm options, using the `canva_7x9_frame` profile; verify Canva
+  compatibility before claiming editable Canva SVG support.
 
 Keep the repository independent from YYC Studio. Do not modify or reuse the
 YYC repository, code, tables or workflow. Use the existing PVE PostgreSQL

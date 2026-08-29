@@ -208,11 +208,30 @@ It can be partial or complete and contains:
 - export settings;
 - version and timestamp.
 
-The delivery ZIP has one `download/` directory containing only SVG files. Each
-file receives a sequential numeric prefix and a subject-based name; in
-all-generated-images mode the variant number is included as well. Prompt,
+The delivery ZIP has two top-level directories containing matched files and a
+book-level PDF:
+
+- `svg/` contains the clean, original SVG candidate assets;
+- `pages/` contains the corresponding framed PNG page exports at the size
+  selected for the export. The default is 1533×2000 px, corresponding to
+  8.625×11.25 in.
+- `<book>-vN.pdf` contains the same exported pages, one image per PDF page, in
+  the same sequence as the numbered files.
+
+Each candidate receives a sequential numeric prefix and a subject-based name;
+in all-generated-images mode the variant number is included as well. The SVG
+and page use the same basename with their respective extensions. Pages use the
+`canva_7x9_frame` composition profile: the SVG viewBox is fitted proportionally
+and centered inside the measured 7:9 area, then the frame is applied. Prompt,
 source and book metadata remain part of the versioned export snapshot rather
-than being emitted as sidecar files in the delivery package.
+than being emitted as sidecar files in the delivery package. The PDF is built
+from the composed PNG pages, uses the selected physical width and height, and
+places each image centered with uniform scaling, without stretching or
+cropping. If the selected page ratio and raster ratio differ, the PDF keeps
+the resulting white margin. The export dialog accepts `px`, `in`, `mm` and
+`cm`; physical-unit PNG sizes use the project raster density of approximately
+178 DPI. The SVG, PNG and PDF are all delivery views of the same immutable
+export snapshot.
 
 ## 5. Complete user flow
 
@@ -465,21 +484,31 @@ The export screen must show a preview:
 The user confirms and creates a new version. Earlier exports remain
 downloadable and reproducible.
 
-## 6. Future composition/export capability
+## 6. Composition/export capability
 
 The base final image must remain independent from presentation treatments.
 
-The product should be designed so a future export can produce:
+The export currently produces:
 
 - clean line art;
+- line art with the `canva_7x9_frame` frame/cornice page profile;
+- a matched clean SVG and framed PNG package.
+
+The page profile is implemented server-side and does not semantically interpret
+the subject. It reads the SVG canvas geometry, preserves its aspect ratio and
+centers the result. Invalid or unreadable SVGs fail the export rather than
+being silently guessed or rewritten.
+
+Future composition profiles may add:
+
 - line art with a background;
-- line art with a frame/cornice;
-- a Canva-oriented package if the supported format is verified.
+- other frame/cornice variants;
+- a Canva-oriented editable package if the supported format is verified.
 
 Backgrounds and frames are export/composition layers, not replacements for
 the base candidate. The final selection remains the same underlying image.
-Canva compatibility must be verified when this feature is implemented; it
-must not be assumed without testing.
+The framed PNG is intended for Canva placement; editable SVG import
+compatibility must still be verified against the actual Canva workflow.
 
 ## 7. User stories
 

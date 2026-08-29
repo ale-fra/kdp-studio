@@ -29,9 +29,13 @@ exports. Do not modify or reuse YYC Studio code or tables.
   earlier export. The publisher can export final selections only or all
   successfully converted candidates; the chosen mode is stored in the
   snapshot manifest.
-- Future composition/background/frame and Canva-oriented export are planned
-  extension points; do not claim Canva import compatibility until verified
-  against the actual Canva workflow.
+- Each new export contains clean SVGs under `svg/` and matched framed PNG pages
+  under `pages/` using the `canva_7x9_frame` profile. The export dialog
+  defaults to 8.625×11.25 in and accepts px, in, mm or cm; the selected size
+  drives both PNG and PDF pages. The PNG package is intended for Canva
+  placement, plus a versioned book-level PDF with one page per PNG. Do not
+  claim editable Canva SVG compatibility until it is verified against the
+  actual Canva workflow.
 
 ## Safe resume sequence
 

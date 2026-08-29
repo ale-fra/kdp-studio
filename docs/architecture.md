@@ -20,6 +20,8 @@ Node worker ────────────────┘
   ├─ temporary raster staging in MinIO
   ├─ SVG tracing through the server-side tracer service
   ├─ permanent SVG storage in MinIO
+  ├─ framed Canva page composition with Sharp
+  ├─ ordered PDF binding from composed pages
   └─ ZIP export
 ```
 
@@ -32,6 +34,18 @@ browser never calls the OAuth bridge, tracer service or MinIO directly. During
 conversion, the browser may request the server-side candidate-image route,
 which reads the staged PNG as a temporary review preview; once the SVG is
 committed, the same cache-busted candidate URL serves the permanent SVG.
+
+During export, the worker keeps the candidate SVG bytes unchanged in the `svg/`
+directory and renders a separate `pages/` PNG from the same SVG. The page
+renderer uses the fixed `canva_7x9_frame` profile, fits the source SVG viewBox
+proportionally inside the measured composition box and applies the stored frame
+asset to the selected white page (1533×2000 px by default). Composition failure
+aborts that export snapshot; it never replaces the canonical SVG candidate.
+The worker then binds the composed PNG pages, in export order, into one
+book-level PDF. The selected export size drives both the page raster and PDF
+MediaBox; physical-unit PNG sizes use the project density of approximately 178
+DPI. The PDF is an additional delivery view; it does not replace the clean SVGs
+or the individual PNG pages.
 
 Before upload to the tracer, the worker normalizes the temporary PNG to the
 bounded `SVG_TRACE_INPUT_WIDTH` × `SVG_TRACE_INPUT_HEIGHT` canvas (defaults to

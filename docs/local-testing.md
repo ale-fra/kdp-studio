@@ -116,12 +116,19 @@ position,subject,constraints,variant_notes
 9. Export before all subjects are complete, then export again after completing
    the remaining subjects. Verify both export modes: **Final images only**
    contains the current final selections, while **All generated images** also
-   contains succeeded non-final candidates. Verify that each ZIP contains only
-   one `download/` directory with numbered `.svg` files (no subject folders or
-   JSON sidecars); in all mode, variant numbers are included in the filenames.
-   Candidates still converting or failed are omitted and reported as missing
-   where applicable. Each export must have a new version and retain the earlier
-   ZIP.
+   contains succeeded non-final candidates. Verify that each ZIP contains the
+   top-level `svg/` and `pages/` directories plus one versioned book-level PDF,
+   with matched numbered `.svg` and `.png` files and no subject folders or JSON
+   sidecars. Confirm that the default page size is 1533×2000 px (8.625×11.25
+   in) and uses the frame; in all mode, variant numbers are included in both
+   filenames. Change the selector to px, mm and cm on separate disposable
+   exports and confirm the page raster and PDF use the selected dimensions.
+   Open the PDF with `pdfinfo`, confirm its page count matches the number of
+   PNGs, confirm its physical page size matches the selection, and render
+   representative pages with `pdftoppm` to verify that the frame and artwork
+   are not stretched or cropped. Candidates still converting or failed are
+   omitted and reported as missing where applicable. Each export must have a
+   new version and retain the earlier ZIP.
 10. Open the existing book's Subjects tab, preview the same subject list again and confirm that existing duplicates are
    warned about instead of silently replacing anything.
 11. Use the explicit whole-book delete action only with a disposable test book.

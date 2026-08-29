@@ -14,9 +14,9 @@ export async function GET(_request: Request, { params }: { params: Promise<{ boo
 export async function POST(request: Request, { params }: { params: Promise<{ bookId: string }> }) {
   const { bookId } = await params;
   try {
-    const body = await request.json().catch(() => ({})) as { profile?: unknown; exportMode?: unknown };
+    const body = await request.json().catch(() => ({})) as { profile?: unknown; exportMode?: unknown; pageSize?: unknown };
     const exportMode = normalizeExportMode(body.exportMode);
-    const record = await createBookExport(bookId, typeof body.profile === 'string' ? body.profile : 'clean_line_art', exportMode);
+    const record = await createBookExport(bookId, typeof body.profile === 'string' ? body.profile : 'clean_line_art', exportMode, body.pageSize);
     return NextResponse.json({ id: record.id, version: record.version, exportMode: record.exportMode, includedCount: record.includedCount, missingCount: record.missingCount, bytes: record.bytes }, { status: 201 });
   } catch (error) {
     return NextResponse.json({ error: error instanceof Error ? error.message : 'Export failed.' }, { status: 400 });
