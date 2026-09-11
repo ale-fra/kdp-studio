@@ -33,7 +33,7 @@ The product is centered on persistent Books, not Runs and not a fixed batch:
 Keep the repository independent from YYC Studio. Do not modify or reuse the
 YYC repository, code, tables or workflow. Use the existing PVE PostgreSQL
 service only through the dedicated kdp_image_studio schema and keep the local
-OpenAI OAuth bridge server-side and loopback-only.
+OpenAI-compatible local service server-side and private to the PVE network.
 
 Work as an implementation agent: inspect current code and tests, make the
 smallest coherent production-quality changes, run the checks in

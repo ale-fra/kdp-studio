@@ -28,7 +28,8 @@ Codex session.
 - Do not modify, import or reuse YYC application code, tables, workflows,
   Etsy integrations, ProductJob logic or shared storage.
 - Use PostgreSQL on PVE only through the dedicated `kdp_image_studio` schema.
-- Keep the OpenAI OAuth bridge server-side and loopback-only; never expose its
+- Keep the OpenAI-compatible local service server-side and private to the PVE
+  network; never expose its
   credentials or endpoint to the browser.
 - Never introduce a fixed subject count, a 40-subject gate or a 40-image
   preset.

@@ -1,7 +1,7 @@
 # Local testing
 
 This repository is a standalone product. Local development uses the configured
-PostgreSQL database, the OpenAI OAuth bridge and the same Prisma schema and
+PostgreSQL database, the private OpenAI-compatible local service and the same Prisma schema and
 worker flow as the rest of the application. The mock provider is available as
 an explicit opt-in for a deterministic dry run.
 
@@ -33,7 +33,7 @@ npm run local -- --hostname 127.0.0.1 --port 3010
 arguments after `--` to Next.js, strips the inherited `NODE_OPTIONS`, and
 shuts down both child processes when you press Ctrl+C or either process exits.
 Both processes inherit `.env`; the example configuration uses
-`AI_PROVIDER=openai_oauth_bridge`, PostgreSQL, MinIO and the server-side SVG
+`AI_PROVIDER=openai_oauth_bridge`, `OPENAI_BASE_URL`, PostgreSQL, MinIO and the server-side SVG
 tracer. For a deterministic mock dry run, use:
 
 ```bash

@@ -13,7 +13,13 @@ type ImageResponse = {
   data?: Array<{ b64_json?: string; url?: string }>;
 };
 
-const baseUrl = () => (process.env.OPENAI_OAUTH_BASE_URL || 'http://127.0.0.1:10531/v1').replace(/\/+$/, '');
+function baseUrl() {
+  const configured = process.env.OPENAI_BASE_URL?.trim() || process.env.OPENAI_OAUTH_BASE_URL?.trim();
+  if (!configured) {
+    throw new Error('OPENAI_BASE_URL is not configured. Set it to the private OpenAI-compatible local service endpoint.');
+  }
+  return configured.replace(/\/+$/, '');
+}
 const authHeaders = (): Record<string, string> => {
   const token = process.env.OPENAI_OAUTH_API_KEY?.trim();
   return token ? { Authorization: `Bearer ${token}` } : {};

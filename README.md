@@ -28,7 +28,7 @@ npm run local -- --hostname 127.0.0.1 --port 3010
 to Next.js, removes the inherited `NODE_OPTIONS`, and stops both processes when
 one exits or you press Ctrl+C. Both processes use the `.env` configuration:
 the example expects PostgreSQL, a pre-provisioned private MinIO bucket, the
-OpenAI OAuth bridge and a server-side `tracer.home` endpoint. Production keeps
+private OpenAI-compatible local service and a server-side `tracer.home` endpoint. Production keeps
 the same boundaries with its own credentials.
 
 For an explicit deterministic mock dry run, opt in with:
@@ -38,8 +38,8 @@ AI_PROVIDER=mock npm run local -- --hostname 127.0.0.1 --port 3010
 ```
 
 For real generation, keep `AI_PROVIDER=openai_oauth_bridge` and configure the
-PostgreSQL URL, MinIO credentials, bridge variables and `SVG_TRACE_ENDPOINT` in
-`.env`. The browser never calls the bridge, tracer service or MinIO.
+PostgreSQL URL, MinIO credentials, `OPENAI_BASE_URL` and `SVG_TRACE_ENDPOINT`
+in `.env`. The browser never calls the local service, tracer service or MinIO.
 
 ## Input contract
 

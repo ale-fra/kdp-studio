@@ -23,10 +23,13 @@ application tables inside it. Do not copy the YYC `.env` wholesale: copy only
 the database connection and bridge settings needed by this standalone app,
 then replace the schema parameter with `kdp_image_studio`.
 
-The local OpenAI OAuth bridge should listen on loopback, for example
-`127.0.0.1:10531`. It is not proxied by Caddy. Production should use
+The app connects server-side to the private OpenAI-compatible local service
+with `OPENAI_BASE_URL` (the current PVE endpoint is
+`http://openai-oauth.home/v1`, verified from CT 228). It is not proxied by
+Caddy and is never called by the browser. Production should use
 `AI_PROVIDER=openai_oauth_bridge`; `AI_PROVIDER=mock` is only for local
-verification.
+verification. `OPENAI_OAUTH_BASE_URL` remains a legacy fallback for existing
+environments.
 
 Set `OPENAI_OAUTH_REASONING_EFFORT` (for example `medium`) for the server-side
 chat calls used by import normalization, prompt preparation and Generate more.
@@ -76,4 +79,5 @@ kdp-studio.home {
 }
 ```
 
-The worker has no public port. The bridge remains loopback-only.
+The worker has no public port. The bridge/local service remains private to the
+PVE network.

@@ -15,7 +15,7 @@ Next.js web (:3010) ── PostgreSQL schema kdp_image_studio
 Node worker ────────────────┘
   │
   ├─ parser and prompt preparation
-  ├─ OpenAI OAuth bridge on loopback only
+  ├─ private OpenAI-compatible local service (server-side only)
   ├─ image normalization with Sharp
   ├─ temporary raster staging in MinIO
   ├─ SVG tracing through the server-side tracer service
