@@ -18,7 +18,7 @@ exports. Do not modify or reuse YYC Studio code or tables.
 ## Current product boundary
 
 - Next.js web app plus separate Node worker.
-- PostgreSQL on PVE, dedicated `kdp_image_studio` schema.
+- PostgreSQL on PVE, dedicated `kdp_image_studio` database and schema with its own role.
 - Server-side local OpenAI OAuth bridge adapter; never expose it to the browser.
 - Private MinIO object storage for permanent SVGs and ZIP snapshots, with
   temporary raster objects under the `staging/` prefix.

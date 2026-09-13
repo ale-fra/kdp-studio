@@ -17,11 +17,12 @@ cd source
 Create `/opt/kdp-image-variant-studio/.env.production` on the server. Keep the
 database URL, bridge token, MinIO credentials and tracer settings in that file;
 do not commit it.
-Use the existing PVE PostgreSQL endpoint with a role restricted to the
-`kdp_image_studio` schema. The migrations create that schema and only the
-application tables inside it. Do not copy the YYC `.env` wholesale: copy only
-the database connection and bridge settings needed by this standalone app,
-then replace the schema parameter with `kdp_image_studio`.
+Use the existing PVE PostgreSQL endpoint with the dedicated database
+`kdp_image_studio`, the `kdp_image_studio` schema and its dedicated application
+role. The migrations create that schema and only the application tables inside
+it. Do not point this app at `yesyoucutter_automation` or copy the YYC `.env`
+wholesale: copy only the database connection and bridge settings needed by this
+standalone app, then use `?schema=kdp_image_studio`.
 
 The app connects server-side to the private OpenAI-compatible local service
 with `OPENAI_BASE_URL` (the current PVE endpoint is

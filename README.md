@@ -73,8 +73,8 @@ available for review, retries and explicit additional batches.
 
 The production deployment target is a dedicated PVE LXC using an immutable
 Git archive release flow and PM2 for `kdp-web` and `kdp-worker`. PostgreSQL
-remains on the existing PVE instance but uses a dedicated `kdp_image_studio`
-schema and role. MinIO stores permanent SVG candidates and ZIP exports; raster
+remains on the existing PVE instance but uses the dedicated `kdp_image_studio`
+database, schema and role. MinIO stores permanent SVG candidates and ZIP exports; raster
 inputs are temporary objects under `staging/` and are removed after conversion.
 The OAuth bridge and tracer remain server-side and are never exposed by the
 reverse proxy. See [local testing](docs/local-testing.md) and

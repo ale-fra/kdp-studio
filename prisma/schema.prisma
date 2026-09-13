@@ -18,6 +18,7 @@ model KdpBook {
   globalDirections   String               @db.Text
   defaultVariantCount Int                 @default(3)
   outputProfile      String               @default("clean_line_art")
+  visualReferenceIds String[]             @default([])
   status             String               @default("active")
   storagePath        String
   createdAt          DateTime             @default(now())
