@@ -22,7 +22,7 @@ if [ ! -d "$RELEASE_DIR" ]; then
 fi
 
 cd "$RELEASE_DIR"
-npm ci
+npm ci --include=dev
 npm run db:generate
 npm run db:deploy
 npm run build
