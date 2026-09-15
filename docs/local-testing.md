@@ -140,6 +140,42 @@ position,subject,constraints,variant_notes
 
 ## Automated checks
 
+### Home, review shortcuts, and themes
+
+For this UI-only verification, start just the local web process with
+`env -u NODE_OPTIONS npm run dev -- --hostname 127.0.0.1 --port 3010`.
+This allows read-only inspection of configured books without starting another
+worker. Use existing books only for read-only checks; new imports, generations,
+selections and exports are not required for this acceptance path.
+
+1. On the home, verify the compact book list, previews, search and filters.
+   There should be no global metric cards or Exports sidebar link. Separate
+   books with matching titles should show their creation dates.
+2. Open a review shortcut. The URL must include `tab=review&filter=ready`,
+   and the gallery must contain only subjects with a succeeded SVG candidate
+   and no final selection. Reload and verify the same section and filter.
+   Change to All subjects and verify the URL and gallery agree.
+3. Check an active book: ready images remain reviewable while other work
+   proceeds, and the home updates without losing the search or filter.
+   Failed historical variants with usable alternatives must not create a
+   permanent attention warning. Synthetic cases are covered by the summary
+   tests, including paused work and current prompt errors.
+4. Verify the latest-export link points to the existing version's download
+   route. Partial and all-images exports must be labelled clearly. Open
+   Exports through a completed book's shortcut without creating a new export.
+5. With no saved preference, the page should use Light even if the operating
+   system prefers Dark. Switch to Dark, navigate to a book/Brands/New book,
+   and reload: the choice must persist without a light flash. Switch back to
+   Light and verify the original white surfaces. Candidate artwork remains
+   on white paper in both modes. Check the selector in another local tab.
+6. Inspect desktop and 320–390 px layouts in both themes. Navigation, theme
+   selection, search, actions and long titles must remain usable without
+   horizontal clipping. The theme control shows Light/Dark buttons on desktop
+   and sun/moon icons on mobile, with the active option visibly highlighted.
+   Verify keyboard focus and Enter/Space activation on both theme buttons,
+   and that the active button exposes its pressed state. With reduced motion
+   enabled, the active background must move without animation.
+
 ### Comparing image models
 
 1. Analyze a disposable source with two subjects. On **Review the

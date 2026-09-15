@@ -240,18 +240,45 @@ the same immutable export snapshot.
 
 ### 5.1 Dashboard
 
-The user sees a real workspace dashboard, not a single form:
+The home is a compact list of books, ordered by latest activity. It has a
+create-book action, title search, and filters for work in progress, subjects
+ready for review, subjects needing attention, and available exports. There
+are no workspace-wide statistics or global Exports navigation item. Exports
+belong to their Book; Brands lives in the configuration navigation.
 
-- books list;
-- search/filter;
-- last activity;
-- total subjects;
-- subjects with final selection;
-- subjects needing attention;
-- latest export;
-- create book action.
+Each book shows:
 
-Each book can be opened directly at its current working state.
+- a stable preview from a final image, or a successfully converted candidate;
+- title, brand, and last activity; matching titles show creation dates to
+  distinguish separate books;
+- a useful state: prompt/image work in progress, subjects ready for a final
+  choice, paused generation, problems needing attention, or final selections
+  complete;
+- final-selection coverage as secondary text, without an overall completion
+  percentage; while processing, show the number of images already ready;
+- an action opening the relevant Book section directly;
+- the latest completed export, with version, mode, image count, partial
+  coverage label, and direct download.
+
+Review shortcuts open the gallery filtered to subjects that already have a
+successfully converted image and no final selection. Subjects may be reviewed
+while other images are generated. Book sections and review filters are kept
+in the URL and survive reload. Historical failed variants do not flag a
+subject as blocked when usable images, a final selection, or ongoing work
+already exist; current prompt errors remain visible. A previous all-images
+export is shown as available, without implying the current book is finished
+or forcing final selections.
+
+The home refreshes while visible (every five seconds during active work,
+otherwise every thirty seconds), refreshes on return to the page, and retains
+the last loaded books with a visible error if a refresh fails.
+
+The application defaults to the existing light theme. A compact two-button
+Light/Dark control is integrated into the sidebar, with sun/moon icons and a
+sliding active background. On small screens only the icons are shown, while
+accessible labels and the selected state remain available. Its choice
+is saved in the current browser, restored before first paint, and shared
+between tabs. Image previews retain a white paper background in either theme.
 
 ### 5.2 Create a book
 

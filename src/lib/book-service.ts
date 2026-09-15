@@ -9,6 +9,7 @@ import { normalizeSubjectName, resolveCandidatePrompt, subjectSlug } from './pro
 import { queuePromptPreparationForSubjects } from './prompt-service';
 import { bookStoragePath, bookStoragePaths, ensureStorage, removeStoragePrefix } from './storage';
 import { candidateImageUrl } from './candidate-image';
+import { isReadyCandidate, summarizeBookSubjects } from './book-summary';
 import type { InputFormat, ImportMode, ParseResult, ParsedSubject } from './types';
 
 function jsonValue(value: unknown): Prisma.InputJsonValue {
@@ -427,16 +428,36 @@ export async function getBookDetail(bookId: string) {
 export async function listBooks() {
   const books = await prisma.kdpBook.findMany({
     where: { status: { notIn: ['archived', 'deleting'] } },
-    orderBy: { lastActivityAt: 'desc' },
-    include: { brand: { select: { id: true, name: true } }, subjects: { select: { id: true, status: true, finalSelection: { select: { id: true } }, candidates: { select: { id: true, status: true } } } }, exports: { orderBy: { version: 'desc' }, take: 1, select: { id: true, version: true, exportMode: true, createdAt: true, includedCount: true, missingCount: true } } },
-  });
-  return books.map((book) => ({
-    ...withoutLegacyBookFields(book),
-    progress: {
-      subjectCount: book.subjects.length,
-      selectedCount: book.subjects.filter((subject) => Boolean(subject.finalSelection)).length,
-      candidateCount: book.subjects.reduce((count, subject) => count + subject.candidates.length, 0),
-      attentionCount: book.subjects.filter((subject) => subject.status === 'needs_attention' || subject.candidates.some((candidate) => candidate.status === 'failed')).length,
+    orderBy: [{ lastActivityAt: 'desc' }, { id: 'asc' }],
+    select: {
+      id: true, title: true, createdAt: true, lastActivityAt: true,
+      brand: { select: { id: true, name: true } },
+      subjects: {
+        orderBy: { position: 'asc' },
+        select: {
+          status: true, promptError: true,
+          currentPromptRevision: { select: { status: true } },
+          finalSelection: { select: { candidateId: true } },
+          candidates: {
+            orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
+            select: { id: true, status: true, normalizedPath: true, updatedAt: true, batch: { select: { status: true } } },
+          },
+        },
+      },
+      exports: {
+        where: { status: 'completed', archivePath: { not: '' } },
+        orderBy: { version: 'desc' }, take: 1,
+        select: { id: true, version: true, exportMode: true, createdAt: true, includedCount: true, missingCount: true },
+      },
     },
-  }));
+  });
+  return books.map(({ subjects, ...book }) => {
+    const selectedPreview = subjects.flatMap((subject) => subject.candidates.filter((candidate) => candidate.id === subject.finalSelection?.candidateId && isReadyCandidate(candidate)))[0];
+    const preview = selectedPreview || subjects.flatMap((subject) => subject.candidates.filter(isReadyCandidate))[0];
+    return {
+      ...book,
+      previewImageUrl: preview ? candidateImageUrl({ ...preview, vectorizationInputPath: null }) : null,
+      progress: summarizeBookSubjects(subjects),
+    };
+  });
 }
