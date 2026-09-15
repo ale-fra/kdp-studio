@@ -26,7 +26,8 @@ Node worker ────────────────┘
 ```
 
 The database stores workflow state and metadata. MinIO is the only application
-object store. Raster output is staged temporarily under `staging/<book-id>` so
+object store. Brand reference covers live under `brands/<brand-id>/references`
+and are served only through server-side image routes. Raster output is staged temporarily under `staging/<book-id>` so
 the separate SVG queue can resume after a worker restart; the staging object is
 deleted after the SVG is committed. Permanent candidate assets are SVGs under
 the Book prefix, and exports are ZIP objects in the same private bucket. The
@@ -65,12 +66,22 @@ field. A successful response must be `image/svg+xml` and is validated before
 being stored. Conversion has its own queue, lease, retry count and
 `KdpVectorizationAttempt` history.
 
-Brand profiles are stored in the same dedicated schema. A Book may select one
-reusable brand art-direction profile and keep a book-specific override. Prompt
-revisions snapshot the effective brand, override, book title and subject
-catalog context so later profile or subject-list edits do not rewrite
-historical work. Book-level visual direction is inferred during prompt
-preparation rather than entered as a separate manual field.
+Brand profiles are stored in the same dedicated schema. A Brand owns reusable
+cover references, a human-maintained cover description and structured default
+format/safe-margin values in addition to the existing interior art-direction
+prompt, plus an extracted cover-style prompt generated from the references. A
+Book may select one reusable brand profile and keep a book-specific override.
+The server-side cover workflow first analyzes up to six private reference
+images through multimodal `/chat/completions`. The Book cover page then takes
+ready interior SVGs selected on Review, rasterizes each drawing, compiles a
+complete prompt from Brand style, title, source subject, optional brief,
+format and margins, and calls `/images/edits`. Canonical cover assets are
+color PNGs under `books/<book-id>/covers/`. They never enter SVG conversion or
+the interior export pipeline. Cover work is a separate worker queue and does
+not hold the interior subject gate. The publisher selects at most one cover;
+Home uses that image as the book thumbnail when it exists. Changing Brand
+references clears the extracted style so it cannot be reused stale. The
+browser never calls the OAuth bridge or object storage.
 
 The prompt-preparation JSON contract is owned by the server-side system
 instructions and is appended after the brand profile data. Brand text, book
@@ -86,8 +97,8 @@ LLM and Improve image revisions can be replayed without guessing. The image
 provider is never called with an uncompiled delta.
 
 Books store an `imageModels` array. New books snapshot the explicitly selected
-models (or the configured default if omitted); an empty array on a legacy Book
-retains the single configured default. A generation batch snapshots those
+models (or both public models if omitted); an empty array on a legacy Book
+retains the single configured fallback. A generation batch snapshots those
 models and expands each subject's 1–5 compiled variant prompts across them.
 `variantCount` remains the count per model; `candidateCount` includes all
 models. Candidates store provider/model before entering the queue and are
@@ -111,6 +122,9 @@ records in a transaction, and then removes both the permanent Book prefix and
 the matching MinIO staging prefix. Workers do not claim work for a book marked
 for deletion, and asset cleanup errors are surfaced instead of being silently
 ignored.
+
+Cover generation is kicked in the same worker loop as SVG conversion and does
+not own the interior subject gate.
 
 The worker claims prompt work and image candidates with short leases. Imported
 subjects enter the prompt queue as part of the import transaction. Prompt

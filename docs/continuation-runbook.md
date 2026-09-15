@@ -25,7 +25,13 @@ exports. Do not modify or reuse YYC Studio code or tables.
 - 1–5 variants per selected image model, configurable per action. Books can
   select 2.0, 2.5 Flare, or both; both models receive the same variant prompts.
   Candidates retain their model through retries and display distinct review labels.
-- Reusable brand/author style profiles with optional book-specific overrides.
+- Reusable brand/author style profiles with optional book-specific overrides;
+  Brand profiles also store ordered example covers, default cover format and
+  safe-margin settings, and an extracted reusable cover style. The Book cover
+  page generates one color cover per selected Review image via `/images/edits`,
+  using Brand style, title, format and margins. The selected cover is the Home
+  thumbnail. Cover ZIP/PDF export, print-DPI composition and multi-model cover
+  variants remain deferred.
 - One final selection per subject; previous candidates remain available.
 - Partial, versioned exports are allowed at any time and never overwrite an
   earlier export. The publisher can export final selections only or all

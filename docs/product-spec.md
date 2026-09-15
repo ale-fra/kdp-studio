@@ -96,6 +96,27 @@ It contains:
 
 The book remains editable indefinitely.
 
+### Brand / author style profile
+
+Represents reusable visual direction for an author or publishing line. A Brand
+contains:
+
+- name and human-maintained description of the recurring cover identity;
+- reusable example book-cover references stored in private object storage;
+- an extracted reusable cover-style prompt generated from those references;
+- default cover width, height and unit;
+- default top, right, bottom and left safe margins with their unit;
+- the existing art-direction prompt used by the book-image workflow.
+
+The Brand editor accepts multiple reference covers and preserves their order
+and image metadata. It can send those references through the server-side
+vision chat path once to generate a reusable style profile; the profile can be
+reviewed or refined before saving. A Book may use the Brand defaults and later
+provide a book-specific override. Cover prompt preparation combines the
+selected Brand style, description and defaults with the Book title, subject
+and cover description; saving the profile itself does not regenerate existing
+work.
+
 ### Subject
 
 One requested object or scene in the book.
@@ -248,7 +269,7 @@ belong to their Book; Brands lives in the configuration navigation.
 
 Each book shows:
 
-- a stable preview from a final image, or a successfully converted candidate;
+- a stable preview from the selected book cover when one exists, otherwise a final interior image or a successfully converted candidate;
 - title, brand, and last activity; matching titles show creation dates to
   distinguish separate books;
 - a useful state: prompt/image work in progress, subjects ready for a final
@@ -279,6 +300,63 @@ sliding active background. On small screens only the icons are shown, while
 accessible labels and the selected state remain available. Its choice
 is saved in the current browser, restored before first paint, and shared
 between tabs. Image previews retain a white paper background in either theme.
+
+### 5.1.1 Book workspace
+
+Opening a book shows a persistent workspace. Its two-level menu lives in the
+application sidebar so the book page keeps the full content width. Sections
+are kept in the URL as `tab` (and optional `filter` for the review gallery):
+
+- **Overview** — progress, next actions and book settings;
+- **Book cover** — select ready Review images, generate one color cover per
+  drawing, choose the book cover;
+- **Book content** — Subjects, Prompt studio, Generation, Review gallery and
+  Exports.
+
+Book cover and Book content are groups. Clicking a group opens its default
+child unless a child in that group is already open. Home shortcuts still open
+the matching Book content section, for example `tab=review&filter=ready`.
+The Cover page generates color cover images from ready Review-gallery drawings:
+
+1. Load the Book context: title, selected Brand, Brand references, extracted
+   style, format and safe margins.
+2. Check prerequisites. Without a Brand, invite the publisher to select one.
+   Without references, invite them to add covers on the Brand page. With
+   references but no style, invite them to generate the style once from the
+   Brand page. Style extraction belongs to the Brand, not to each Book.
+3. Cover-specific inputs: one or more ready Review images (required, including
+   images that are not the coloring-page final), and an optional cover
+   description. The title is prefilled and read-only.
+4. Show the print constraints: format, orientation, safe margins, and the
+   reserved top and bottom bands that must stay free of text and illustration.
+5. Generate compiles a complete prompt per source and queues a server-side
+   `/images/edits` call with the attached drawing, Brand style, exact title,
+   format and margins.
+6. Covers append as history. The publisher selects one as the book cover and
+   can download any ready PNG. The selected cover is the Home thumbnail. Until
+   then Home uses an interior image.
+
+Adding or removing a Brand reference invalidates the extracted style and
+requires a new analysis. Changing the Book title, cover format or safe margins
+applies to new Generate actions; earlier covers stay in history.
+
+### 5.1.2 Brands
+
+Brands lives in the configuration navigation. The list shows each saved
+author style with its reference-cover strip, cover-style readiness, print
+defaults and book usage. Opening a profile uses a structured editor, in this
+order:
+
+1. **Identity** — name and human-maintained cover description;
+2. **Cover identity** — ordered reference covers and the extracted cover style;
+3. **Print defaults** — cover size, unit and four safe margins, with a
+   schematic of the finished page;
+4. **Interior images** — the art-direction prompt used by the book-image
+   workflow.
+
+Saving a new profile keeps the editor open so reference uploads and style
+extraction can continue in the same session. Saving does not regenerate
+existing books. Style extraction requires at least one saved reference cover.
 
 ### 5.2 Create a book
 
@@ -316,7 +394,8 @@ Model selection is saved on the Book when the interpretation is confirmed.
 Selecting both models repeats the same set of composition prompts for each:
 3 variants means 3 candidates from 2.0 and 3 from 2.5 Flare for every subject.
 It doubles image-generation work, while prompt preparation happens once.
-The existing configured model remains the initial single-model default.
+Both public image models are selected initially for new books; the publisher
+can deselect either one before confirming the book.
 Book settings allow changing the models for future imports and generations;
 already queued and historical candidates keep their recorded model.
 
@@ -329,10 +408,13 @@ prompt editor so it can infer a coherent collection direction while keeping
 each requested subject isolated. Adding or editing subjects changes the
 context used by new prompt revisions; historical revisions remain unchanged.
 
-Brand profiles are reusable art-direction records. Editing a profile affects
-new prompt preparation only. A book-specific override is combined with the
-selected profile without changing the profile itself or any historical prompt
-revision.
+Brand profiles are reusable art-direction and cover-reference records. Editing
+a profile affects future prompt preparation and future cover work only. A
+book-specific override is combined with the selected profile without changing
+the profile itself or any historical prompt revision. Adding or removing a
+reference invalidates the extracted cover style so it cannot silently become
+stale. Reference cover assets are kept in the private application object store
+and are never exposed directly to the browser as storage credentials.
 
 ### 5.3 Add subjects
 

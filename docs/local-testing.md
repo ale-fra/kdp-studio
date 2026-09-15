@@ -46,6 +46,10 @@ generation credits. The normal local command exercises the real bridge and
 tracer configured in `.env`. In the real-bridge configuration,
 `OPENAI_OAUTH_REASONING_EFFORT` applies to chat-based prompt work, while
 `OPENAI_OAUTH_IMAGE_QUALITY` applies to the image request itself.
+For real cover-style extraction, the web process reads and normalizes the
+private reference objects before sending them inline to the bridge's Responses
+endpoint. No localhost or public application URL needs to be reachable from
+the bridge.
 
 The importer also accepts an editorial-order Markdown/text source. A block such
 as `**1. SUBJECT: One large pumpkin**` followed by `Show only five large
@@ -77,11 +81,21 @@ position,subject,constraints,variant_notes
    clearly labels the result as an interpretation, exposes the detected title,
    lets you edit/reorder/remove subjects, and shows the original source.
 2. Open Brands, inspect the seeded Emily Cartwright profile, and create or
-   edit another reusable author style. Confirm that its art-direction text is
-   preserved after saving.
-3. On the interpretation screen select a brand and add a book-specific override such as
-   "Prefer centered compositions for this title". Confirm the overview shows
-   both the selected brand and override after confirming the interpretation.
+   edit another reusable author style. Confirm the editor is grouped as
+   Identity, Cover identity, Print defaults and Interior images. Confirm that
+   description, default cover format, four safe margins and ordered
+   reference-cover uploads are preserved after saving, and that the editor
+   stays open so style extraction can follow in the same session. Remove one
+   reference through the in-app confirmation and confirm that its preview
+   disappears without deleting the Brand. With at least one saved reference,
+   click **Generate from references**, verify that a reusable cover-style
+   profile appears, and confirm that adding/removing a reference clears the
+   old extracted style.
+3. On the interpretation screen confirm that both image-model checkboxes are
+   selected by default and that the per-subject image-count summary is not
+   shown. Select a brand and add a book-specific override such as "Prefer
+   centered compositions for this title". Confirm the overview shows both the
+   selected brand and override after confirming the interpretation.
 4. Confirm the interpretation and create the book. Verify that the original
    source is stored as an import, prompt preparation uses the title, brand and
    current subject catalog, and the new subjects enter image generation
@@ -103,7 +117,12 @@ position,subject,constraints,variant_notes
    imported subjects enter the automatic path.
 7. Open the review gallery, inspect candidate details/lightbox, and select
    exactly one final image per subject. Generating again must leave older
-   candidates available. On a wide desktop viewport, confirm that six
+   candidates available. On a disposable book with at least two converted
+   images, click **Use for cover** on two cards, open Book cover, optionally
+   add a description, and click **Generate covers**. With `AI_PROVIDER=mock`,
+   wait until two covers succeed, select one, download it, and confirm Home
+   shows that thumbnail. Confirm **Set as final** still works independently.
+   If a cover fails, Retry must keep the earlier covers. On a wide desktop viewport, confirm that six
    candidate images fit on one subject row; click an image to open the full
    details/lightbox. In the detail view, confirm the model badge sits beside
    the close button, the provider notice is absent, and the prompt is a
@@ -141,7 +160,7 @@ position,subject,constraints,variant_notes
    are not stretched or cropped. Candidates still converting or failed are
    omitted and reported as missing where applicable. Each export must have a
    new version and retain the earlier ZIP.
-10. Open the existing book's Subjects tab, preview the same subject list again and confirm that existing duplicates are
+10. Open the existing book's Book content → Subjects section, preview the same subject list again and confirm that existing duplicates are
    warned about instead of silently replacing anything.
 11. Use the explicit whole-book delete action only with a disposable test book.
    The confirmation names the book and warns that subjects, prompt history,
@@ -163,9 +182,22 @@ selections and exports are not required for this acceptance path.
    There should be no global metric cards or Exports sidebar link. Separate
    books with matching titles should show their creation dates.
 2. Open a review shortcut. The URL must include `tab=review&filter=ready`,
+   the left sidebar book menu must show Book content expanded with Review gallery current,
    and the gallery must contain only subjects with a succeeded SVG candidate
    and no final selection. Reload and verify the same section and filter.
    Change to All subjects and verify the URL and gallery agree.
+   From the same book, open Overview, then Book cover / Cover: the URL must
+   become `tab=cover` and the page title must be Create Book Cover. Without a
+   Brand, references or extracted style, the form must stay closed and invite
+   the matching next step. With a ready Brand, the page must show title,
+   references, style, format, orientation and safe-margin constraints, accept
+   a required central subject and optional description, and produce a complete
+   saved prompt with the replay sections, exact title and reserved top/bottom
+   bands. Changing the subject or description must offer regeneration only;
+   changing Brand references must clear the style; changing title, format or
+   margins must mark the previous prompt outdated. The actual image-edit
+   request remains intentionally unavailable until the prompt has been
+   reviewed.
 3. Check an active book: ready images remain reviewable while other work
    proceeds, and the home updates without losing the search or filter.
    Failed historical variants with usable alternatives must not create a
