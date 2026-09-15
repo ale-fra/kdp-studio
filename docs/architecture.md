@@ -85,6 +85,19 @@ revision records a `delta` or `full` variant format so historical deterministic,
 LLM and Generate-more revisions can be replayed without guessing. The image
 provider is never called with an uncompiled delta.
 
+Books store an `imageModels` array. New books snapshot the explicitly selected
+models (or the configured default if omitted); an empty array on a legacy Book
+retains the single configured default. A generation batch snapshots those
+models and expands each subject's 1–5 compiled variant prompts across them.
+`variantCount` remains the count per model; `candidateCount` includes all
+models. Candidates store provider/model before entering the queue and are
+unique by batch-subject, model and variant number. The adapter receives each
+candidate's saved model and the batch quality without changing global process
+configuration, so parallel requests and retries cannot switch models.
+Generate more and individual retries keep the source model and create one
+new candidate. The browser receives only public model identifiers; bridge
+endpoints and credentials remain server-side.
+
 New-book onboarding analyzes source text through a server-side preview route
 before a Book exists. Free-form input may be normalized by the AI adapter into
 title, detected directions and subject rows. The browser presents that draft

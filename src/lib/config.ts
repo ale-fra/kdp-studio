@@ -1,8 +1,19 @@
+import { parseImageModels } from './image-models';
+
 export const WORKER_ID = process.env.WORKER_ID || `kdp-worker-${process.pid}`;
 export const WORKER_POLL_MS = positiveInteger(process.env.WORKER_POLL_MS, 1500);
 export const MIN_VARIANTS = 1;
 export const MAX_VARIANTS = 5;
 export const DEFAULT_VARIANTS = 3;
+
+export function defaultImageModels() {
+  return parseImageModels([process.env.OPENAI_OAUTH_IMAGE_MODEL || 'gpt-image-2']);
+}
+
+export function resolveBookImageModels(models: readonly string[]) {
+  // Books created before model selection retain the configured single-model default.
+  return models.length ? parseImageModels(models) : defaultImageModels();
+}
 export const MAX_AUTO_ATTEMPTS = 3;
 export const MAX_VECTORIZATION_ATTEMPTS = positiveInteger(process.env.SVG_TRACE_MAX_ATTEMPTS, MAX_AUTO_ATTEMPTS);
 export const GENERATION_CONCURRENCY = positiveInteger(

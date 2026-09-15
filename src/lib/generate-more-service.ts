@@ -177,6 +177,7 @@ export async function generateMoreFromCandidate(candidateId: string, prompt: str
   const candidate = await prisma.kdpCandidate.findUnique({
     where: { id: candidateId },
     include: {
+      batch: true,
       promptRevision: { include: { variants: { orderBy: { variantNumber: 'asc' } } } },
       subject: {
         include: {
@@ -200,7 +201,7 @@ export async function generateMoreFromCandidate(candidateId: string, prompt: str
   if (candidate.status !== 'succeeded') throw new Error('Generate more is available after an image has completed.');
   if (candidate.subject.book.status !== 'active') throw new Error('This book is not available for new image generation.');
 
-  const provider = createAiProvider();
+  const provider = createAiProvider({ model: candidate.model || candidate.batch.model, quality: candidate.batch.quality });
   const promptContext = {
     brandName: candidate.subject.book.brand?.name,
     brandPrompt: candidate.subject.book.brand?.artDirectorPrompt,
@@ -244,7 +245,8 @@ export async function generateMoreFromCandidate(candidateId: string, prompt: str
         variantCount: 1,
         provider: provider.name,
         model: provider.model,
-        quality: process.env.OPENAI_OAUTH_IMAGE_QUALITY || 'low',
+        imageModels: provider.model ? [provider.model] : [],
+        quality: candidate.batch.quality || process.env.OPENAI_OAUTH_IMAGE_QUALITY || 'low',
         subjectCount: 1,
         candidateCount: 1,
       },
@@ -265,6 +267,8 @@ export async function generateMoreFromCandidate(candidateId: string, prompt: str
         promptRevisionId: revision.id,
         variantNumber: 1,
         promptUsed: cleanPrompt,
+        provider: provider.name,
+        model: provider.model,
         status: 'queued',
         availableAt: new Date(),
       },

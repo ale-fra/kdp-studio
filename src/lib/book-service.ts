@@ -1,7 +1,8 @@
 import { randomUUID } from 'node:crypto';
 import { Prisma } from '@prisma/client';
 import { prisma } from './prisma';
-import { DEFAULT_VARIANTS, clampVariantCount } from './config';
+import { DEFAULT_VARIANTS, clampVariantCount, defaultImageModels, resolveBookImageModels } from './config';
+import { parseImageModels } from './image-models';
 import { createAiProvider } from './ai/openai-oauth';
 import { normalizeSubjectForComparison, parseSubjectInput, validateParsedSubjects } from './parser';
 import { normalizeSubjectName, resolveCandidatePrompt, subjectSlug } from './prompt-builder';
@@ -72,10 +73,12 @@ export async function createBook(input: {
   brandId?: string | null;
   brandOverride?: string | null;
   defaultVariantCount?: number;
+  imageModels?: unknown;
   outputProfile?: string;
 }) {
   const title = input.title.trim();
   if (!title) throw new Error('Book title is required.');
+  const imageModels = input.imageModels === undefined ? defaultImageModels() : parseImageModels(input.imageModels);
   const id = randomUUID();
   const brandId = input.brandId?.trim() || null;
   if (brandId && !(await prisma.kdpBrand.findUnique({ where: { id: brandId }, select: { id: true } }))) throw new Error('Selected brand was not found.');
@@ -89,6 +92,7 @@ export async function createBook(input: {
       brandOverride: input.brandOverride?.trim() || null,
       globalDirections: '',
       defaultVariantCount: clampVariantCount(input.defaultVariantCount, DEFAULT_VARIANTS),
+      imageModels,
       outputProfile: input.outputProfile?.trim() || 'clean_line_art',
       storagePath: bookStoragePath(id),
     },
@@ -102,6 +106,7 @@ export async function updateBook(bookId: string, input: {
   brandId?: string | null;
   brandOverride?: string | null;
   defaultVariantCount?: number;
+  imageModels?: unknown;
   outputProfile?: string;
 }) {
   const brandId = input.brandId === undefined ? undefined : input.brandId?.trim() || null;
@@ -112,6 +117,7 @@ export async function updateBook(bookId: string, input: {
     ...(brandId !== undefined ? { brand: brandId ? { connect: { id: brandId } } : { disconnect: true } } : {}),
     ...(input.brandOverride !== undefined ? { brandOverride: input.brandOverride?.trim() || null } : {}),
     ...(input.defaultVariantCount !== undefined ? { defaultVariantCount: clampVariantCount(input.defaultVariantCount) } : {}),
+    ...(input.imageModels !== undefined ? { imageModels: parseImageModels(input.imageModels) } : {}),
     ...(input.outputProfile !== undefined ? { outputProfile: input.outputProfile.trim() || 'clean_line_art' } : {}),
     lastActivityAt: new Date(),
   };
@@ -305,6 +311,7 @@ export async function createBookWithImport(input: {
   brandOverride?: string | null;
   globalDirections?: string;
   defaultVariantCount?: number;
+  imageModels?: unknown;
   outputProfile?: string;
   sourceText: string;
   sourceFormat: InputFormat;
@@ -318,6 +325,7 @@ export async function createBookWithImport(input: {
   if (!input.sourceText.trim()) throw new Error('Source text is required.');
   if (!input.subjects.length) throw new Error('At least one subject is required.');
   if (input.errors?.length) throw new Error('Resolve import errors before creating the book.');
+  const imageModels = input.imageModels === undefined ? defaultImageModels() : parseImageModels(input.imageModels);
 
   const normalizedSubjects = input.subjects.map((subject) => ({
     position: typeof subject.position === 'number' ? subject.position : undefined,
@@ -344,6 +352,7 @@ export async function createBookWithImport(input: {
         brandOverride: input.brandOverride?.trim() || null,
         globalDirections: input.globalDirections?.trim() || '',
         defaultVariantCount,
+        imageModels,
         outputProfile: input.outputProfile?.trim() || 'clean_line_art',
         storagePath: bookStoragePath(bookId),
       },
@@ -412,7 +421,7 @@ export async function getBookDetail(bookId: string) {
   const selectedCount = subjects.filter((subject) => Boolean(subject.finalSelection)).length;
   const candidateCount = subjects.reduce((total, subject) => total + subject.candidates.length, 0);
   const attentionCount = subjects.filter((subject) => subject.status === 'needs_attention' || subject.candidates.some((candidate) => candidate.status === 'failed')).length;
-  return { ...withoutLegacyBookFields(book), subjects, progress: { subjectCount: subjects.length, selectedCount, candidateCount, attentionCount } };
+  return { ...withoutLegacyBookFields(book), imageModels: resolveBookImageModels(book.imageModels), subjects, progress: { subjectCount: subjects.length, selectedCount, candidateCount, attentionCount } };
 }
 
 export async function listBooks() {

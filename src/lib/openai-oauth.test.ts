@@ -2,6 +2,32 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { createOpenAiOAuthProvider } from './ai/openai-oauth';
 
+test('sends each selected model and pinned quality in concurrent image requests', async (t) => {
+  const originalBaseUrl = process.env.OPENAI_BASE_URL;
+  const originalModel = process.env.OPENAI_OAUTH_IMAGE_MODEL;
+  process.env.OPENAI_BASE_URL = 'http://local-service.test/v1';
+  process.env.OPENAI_OAUTH_IMAGE_MODEL = 'gpt-image-2.5-flare';
+  const requests: Record<string, unknown>[] = [];
+  t.mock.method(globalThis, 'fetch', async (_input: Parameters<typeof fetch>[0], init?: RequestInit) => {
+    requests.push(JSON.parse(String(init?.body)));
+    return new Response(JSON.stringify({ data: [{ b64_json: Buffer.from('image').toString('base64') }] }));
+  });
+  try {
+    const models = ['gpt-image-2', 'gpt-image-2.5-flare'];
+    const providers = models.map((model) => createOpenAiOAuthProvider({ model, quality: 'medium' }));
+    process.env.OPENAI_OAUTH_IMAGE_MODEL = 'different-later-default';
+    const images = await Promise.all(providers.map((provider) => provider.generateImage('Same complete prompt')));
+    assert.deepEqual(requests.map((request) => request.model), models);
+    assert.deepEqual(images.map((image) => image.model), models);
+    assert.ok(requests.every((request) => request.prompt === 'Same complete prompt' && request.quality === 'medium' && request.n === 1));
+  } finally {
+    if (originalBaseUrl === undefined) delete process.env.OPENAI_BASE_URL;
+    else process.env.OPENAI_BASE_URL = originalBaseUrl;
+    if (originalModel === undefined) delete process.env.OPENAI_OAUTH_IMAGE_MODEL;
+    else process.env.OPENAI_OAUTH_IMAGE_MODEL = originalModel;
+  }
+});
+
 test('forwards reasoning effort to chat but not image generation', async () => {
   const originalFetch = globalThis.fetch;
   const originalEnvironment = {

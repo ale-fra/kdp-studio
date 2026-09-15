@@ -8,10 +8,10 @@ function svgForPrompt(prompt: string) {
   return `<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1536" viewBox="0 0 1024 1536"><rect width="1024" height="1536" fill="white"/><rect x="80" y="180" width="864" height="1176" rx="48" fill="none" stroke="black" stroke-width="18"/><text x="512" y="760" text-anchor="middle" font-family="sans-serif" font-size="32" fill="black">${safe}</text></svg>`;
 }
 
-export function createMockProvider(): AiProvider {
+export function createMockProvider(model = 'mock'): AiProvider {
   return {
     name: 'mock',
-    model: 'mock',
+    model,
     async chatJson() {
       return {};
     },
@@ -32,7 +32,7 @@ export function createMockProvider(): AiProvider {
         extension: 'svg',
         contentType: 'image/svg+xml',
         provider: 'mock',
-        model: 'mock',
+        model,
       };
     },
   };

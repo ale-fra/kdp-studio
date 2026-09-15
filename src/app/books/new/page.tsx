@@ -4,6 +4,7 @@ import Link from 'next/link';
 import { ChangeEvent, FormEvent, useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { AppShell } from '../../components/app-shell';
+import { ImageModelSelector } from '../../components/image-models';
 
 type PreviewSubject = { position?: number; rawSubject: string; constraints?: string; variantNotes?: string };
 type ParseNotice = { code: string; message: string; position?: number };
@@ -40,6 +41,7 @@ export default function NewBookPage() {
   const [brandId, setBrandId] = useState('');
   const [brandOverride, setBrandOverride] = useState('');
   const [variants, setVariants] = useState(3);
+  const [imageModels, setImageModels] = useState<string[]>([]);
   const [brands, setBrands] = useState<BrandOption[]>([]);
   const [emptyTitle, setEmptyTitle] = useState('');
   const [busy, setBusy] = useState<'analyze' | 'create' | 'empty' | null>(null);
@@ -47,6 +49,11 @@ export default function NewBookPage() {
 
   useEffect(() => {
     const timer = window.setTimeout(() => {
+      void fetch('/api/image-models', { cache: 'no-store' }).then(async (response) => {
+        if (!response.ok) throw new Error('Image models could not be loaded.');
+        const payload = await response.json() as { defaultImageModels: string[] };
+        setImageModels((current) => current.length ? current : payload.defaultImageModels);
+      }).catch((cause) => setError(cause instanceof Error ? cause.message : 'Image models could not be loaded.'));
       void fetch('/api/brands', { cache: 'no-store' }).then(async (response) => {
         const payload = await response.json() as BrandOption[] & { error?: string };
         if (!response.ok) throw new Error(payload.error || 'Brands could not be loaded.');
@@ -112,7 +119,7 @@ export default function NewBookPage() {
 
   async function createBook(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!preview || !title.trim() || preview.errors.length || !preview.subjects.length || busy) return;
+    if (!preview || !title.trim() || preview.errors.length || !preview.subjects.length || !imageModels.length || busy) return;
     setBusy('create');
     setError(null);
     try {
@@ -126,6 +133,7 @@ export default function NewBookPage() {
           brandId: brandId || null,
           brandOverride: brandOverride.trim() || null,
           defaultVariantCount: variants,
+          imageModels,
           sourceText,
           sourceFormat: preview.format,
           detectedDirections: preview.detectedDirections,
@@ -152,7 +160,7 @@ export default function NewBookPage() {
       const response = await fetch('/api/books', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ title: emptyTitle, audience, brandId: brandId || null, brandOverride: brandOverride.trim() || null, defaultVariantCount: variants }),
+        body: JSON.stringify({ title: emptyTitle, audience, brandId: brandId || null, brandOverride: brandOverride.trim() || null, defaultVariantCount: variants, imageModels: imageModels.length ? imageModels : undefined }),
       });
       const payload = await response.json() as { id?: string; error?: string };
       if (!response.ok || !payload.id) throw new Error(payload.error || 'Book could not be created.');
@@ -213,9 +221,10 @@ export default function NewBookPage() {
             <div className="field"><label htmlFor="interpreted-directions">Book-level directions</label><textarea id="interpreted-directions" value={globalDirections} onChange={(event) => setGlobalDirections(event.target.value)} placeholder="Optional directions applied to the whole book." /></div>
             <div className="grid grid-3">
               <div className="field"><label htmlFor="interpreted-brand">Brand / author style</label><select id="interpreted-brand" value={brandId} onChange={(event) => setBrandId(event.target.value)}><option value="">No brand profile</option>{brands.map((brand) => <option value={brand.id} key={brand.id}>{brand.name}</option>)}</select></div>
-              <div className="field"><label htmlFor="interpreted-variants">Default variants</label><select id="interpreted-variants" value={variants} onChange={(event) => setVariants(Number(event.target.value))}>{[1, 2, 3, 4, 5].map((value) => <option value={value} key={value}>{value}</option>)}</select></div>
+              <div className="field"><label htmlFor="interpreted-variants">Variants per model</label><select id="interpreted-variants" value={variants} onChange={(event) => setVariants(Number(event.target.value))}>{[1, 2, 3, 4, 5].map((value) => <option value={value} key={value}>{value}</option>)}</select></div>
               <div className="field"><label htmlFor="interpreted-override">Book-specific override</label><input id="interpreted-override" value={brandOverride} onChange={(event) => setBrandOverride(event.target.value)} placeholder="Optional" /></div>
             </div>
+            <ImageModelSelector value={imageModels} onChange={setImageModels} variants={variants} subjectCount={preview.subjects.length} />
           </section>
 
           <section className="card card-pad stack">
@@ -227,7 +236,7 @@ export default function NewBookPage() {
 
           <details className="card card-pad"><summary style={{ cursor: 'pointer', fontWeight: 800, fontSize: 12 }}>Show original source</summary><pre style={{ whiteSpace: 'pre-wrap', margin: '16px 0 0', color: 'var(--muted-dark)', fontSize: 11, lineHeight: 1.55 }}>{sourceText}</pre></details>
           {error ? <div className="notice danger">{error}</div> : null}
-          <div className="sticky-bar"><button className="button secondary" type="button" onClick={() => setStep('source')} disabled={busy === 'create'}>← Back to source</button><button className="button" type="submit" disabled={!title.trim() || preview.errors.length > 0 || !preview.subjects.length || busy === 'create'}>{busy === 'create' ? <><span className="spinner" />Creating book…</> : 'Confirm interpretation and create book'}</button></div>
+          <div className="sticky-bar"><button className="button secondary" type="button" onClick={() => setStep('source')} disabled={busy === 'create'}>← Back to source</button><button className="button" type="submit" disabled={!title.trim() || preview.errors.length > 0 || !preview.subjects.length || !imageModels.length || busy === 'create'}>{busy === 'create' ? <><span className="spinner" />Creating book…</> : 'Confirm interpretation and create book'}</button></div>
         </form> : null}
       </div>
     </AppShell>

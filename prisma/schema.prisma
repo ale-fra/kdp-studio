@@ -17,6 +17,7 @@ model KdpBook {
   brandOverride      String?              @db.Text
   globalDirections   String               @db.Text
   defaultVariantCount Int                 @default(3)
+  imageModels        String[]             @default([])
   outputProfile      String               @default("clean_line_art")
   visualReferenceIds String[]             @default([])
   status             String               @default("active")
@@ -145,6 +146,7 @@ model KdpGenerationBatch {
   provider          String?
   model             String?
   quality           String?
+  imageModels       String[]         @default([])
   subjectCount      Int              @default(0)
   candidateCount    Int              @default(0)
   completedCount    Int              @default(0)
@@ -225,7 +227,7 @@ model KdpCandidate {
   finalSelection    KdpFinalSelection?
   exportItems       KdpExportItem[]
 
-  @@unique([batchSubjectId, variantNumber])
+  @@unique([batchSubjectId, model, variantNumber])
   @@index([subjectId, createdAt])
   @@index([batchId, status, availableAt])
   @@index([status, vectorizationAvailableAt])

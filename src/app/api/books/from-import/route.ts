@@ -34,6 +34,7 @@ export async function POST(request: Request) {
       brandOverride: body.brandOverride === null || typeof body.brandOverride === 'string' ? body.brandOverride : undefined,
       globalDirections: typeof body.globalDirections === 'string' ? body.globalDirections : undefined,
       defaultVariantCount: typeof body.defaultVariantCount === 'number' ? body.defaultVariantCount : undefined,
+      imageModels: body.imageModels,
       outputProfile: typeof body.outputProfile === 'string' ? body.outputProfile : undefined,
       sourceText,
       sourceFormat,

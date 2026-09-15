@@ -22,7 +22,9 @@ exports. Do not modify or reuse YYC Studio code or tables.
 - Server-side local OpenAI OAuth bridge adapter; never expose it to the browser.
 - Private MinIO object storage for permanent SVGs and ZIP snapshots, with
   temporary raster objects under the `staging/` prefix.
-- 1–5 variants per generation, configurable per action.
+- 1–5 variants per selected image model, configurable per action. Books can
+  select 2.0, 2.5 Flare, or both; both models receive the same variant prompts.
+  Candidates retain their model through retries and display distinct review labels.
 - Reusable brand/author style profiles with optional book-specific overrides.
 - One final selection per subject; previous candidates remain available.
 - Partial, versioned exports are allowed at any time and never overwrite an

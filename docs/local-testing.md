@@ -140,6 +140,43 @@ position,subject,constraints,variant_notes
 
 ## Automated checks
 
+### Comparing image models
+
+1. Analyze a disposable source with two subjects. On **Review the
+   interpretation**, select **2.0** and **2.5 Flare**, with **Variants per
+   model** set to 3. The summary must show 6 images per subject and 12 total.
+   Deselecting both disables confirmation; selecting just one shows 3 per
+   subject and 6 total. Return to the source and back and verify the chosen
+   models stay selected.
+2. Confirm with both models selected. Reload the Book and verify its settings
+   keep both models. Prompt preparation produces three composition variants
+   per subject. Automatic generation queues six candidates per subject: the
+   same three prompts for each model, with model metadata present immediately.
+3. In **Review gallery**, verify the blue **2.0** and violet **2.5 Flare**
+   labels and borders on queued, converting, succeeded and failed candidates.
+   Compare the same variant side by side. Open image details and confirm the
+   label agrees with the candidate. Choose a final from either model; the
+   green final marker must preserve the model color and only one final may
+   remain selected.
+4. Retry one failed candidate and use **Generate more** on one succeeded
+   candidate. Each action creates one candidate with its source model.
+   Request an additional generation with both models and verify the full
+   multiplicative count and historical images remain available.
+5. Change Book settings to one model while other candidates are queued.
+   Settings edits must survive automatic page polling. Queued work and its
+   retries retain their model; a later import/additional generation uses the
+   new selection. Legacy images retain their recorded labels; absent metadata
+   is shown as **Model not recorded**.
+
+The automated model tests stub image HTTP responses and database writes; they
+verify counts, prompt parity, validation and model retention without creating
+a Book or spending image-generation credits. Browser QA can additionally use
+intercepted API fixtures for the confirmation, review and settings screens.
+Real model output quality must be assessed separately through the configured
+private bridge.
+
+### Commands
+
 ```bash
 npm test
 npm run typecheck

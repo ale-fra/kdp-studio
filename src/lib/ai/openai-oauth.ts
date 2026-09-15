@@ -78,15 +78,15 @@ function normalizedGeneratedBuffer(buffer: Buffer) {
   return { extension: 'png' as const, contentType: 'image/png' };
 }
 
-async function generateImage(prompt: string): Promise<GeneratedImage> {
+async function generateImage(prompt: string, model: string, quality: string): Promise<GeneratedImage> {
   const response = await fetch(`${baseUrl()}/images/generations`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', ...authHeaders() },
     body: JSON.stringify({
-      model: process.env.OPENAI_OAUTH_IMAGE_MODEL || 'gpt-image-2',
+      model,
       prompt,
       size: process.env.OPENAI_OAUTH_IMAGE_SIZE || '1024x1024',
-      quality: process.env.OPENAI_OAUTH_IMAGE_QUALITY || 'low',
+      quality,
       n: 1,
     }),
     signal: AbortSignal.timeout(timeoutMs()),
@@ -109,13 +109,14 @@ async function generateImage(prompt: string): Promise<GeneratedImage> {
     buffer,
     ...detected,
     provider: 'openai-oauth-bridge',
-    model: process.env.OPENAI_OAUTH_IMAGE_MODEL || 'gpt-image-2',
+    model,
     requestId: response.headers.get('x-request-id') || response.headers.get('x-openai-request-id') || response.headers.get('request-id') || undefined,
   };
 }
 
-export function createOpenAiOAuthProvider(): AiProvider {
-  const model = process.env.OPENAI_OAUTH_IMAGE_MODEL || 'gpt-image-2';
+export function createOpenAiOAuthProvider(options: { model?: string | null; quality?: string | null } = {}): AiProvider {
+  const model = options.model || process.env.OPENAI_OAUTH_IMAGE_MODEL || 'gpt-image-2';
+  const quality = options.quality || process.env.OPENAI_OAUTH_IMAGE_QUALITY || 'low';
   return {
     name: 'openai-oauth-bridge',
     model,
@@ -180,12 +181,12 @@ export function createOpenAiOAuthProvider(): AiProvider {
       if (!preparedSubject || !specificInstruction || !canonicalPrompt || variants.length !== variantCount) throw new Error(`Prompt preparation returned an incomplete result or ${variants.length} variants; expected ${variantCount}.`);
       return { subject: preparedSubject, specificInstruction, canonicalPrompt, variants, variantFormat: 'delta' as const };
     },
-    generateImage,
+    generateImage: (prompt) => generateImage(prompt, model, quality),
   };
 }
 
-export function createAiProvider(): AiProvider {
+export function createAiProvider(options: { model?: string | null; quality?: string | null } = {}): AiProvider {
   return process.env.AI_PROVIDER === 'mock'
-    ? createMockProvider()
-    : createOpenAiOAuthProvider();
+    ? createMockProvider(options.model || undefined)
+    : createOpenAiOAuthProvider(options);
 }

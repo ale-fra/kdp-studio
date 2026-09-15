@@ -20,6 +20,7 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ bo
       brandId: body.brandId === null || typeof body.brandId === 'string' ? body.brandId : undefined,
       brandOverride: body.brandOverride === null || typeof body.brandOverride === 'string' ? body.brandOverride : undefined,
       defaultVariantCount: typeof body.defaultVariantCount === 'number' ? body.defaultVariantCount : undefined,
+      imageModels: body.imageModels,
       outputProfile: typeof body.outputProfile === 'string' ? body.outputProfile : undefined,
     });
     return NextResponse.json(book);

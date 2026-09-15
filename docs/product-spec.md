@@ -52,7 +52,7 @@ implementation details.
 6. Existing subjects, prompts, candidates and exports are never silently
    replaced or deleted.
 7. A generation after an earlier generation creates new history.
-8. The publisher chooses from 1 to 5 variants per generation.
+8. The publisher chooses from 1 to 5 variants per selected image model per generation.
 9. Each subject has exactly one final image selection.
 10. Other candidates remain available as alternatives/history.
 11. A book can be exported at any time.
@@ -86,6 +86,8 @@ It contains:
 - style rules;
 - output settings;
 - preferred variant count from 1 to 5;
+- selected image models: 2.0 (`gpt-image-2`), 2.5 Flare
+  (`gpt-image-2.5-flare`), or both;
 - subjects;
 - generation history;
 - final selections;
@@ -276,10 +278,20 @@ The review screen also allows the publisher to set:
 - brand/author style profile, selected from the configuration section;
 - optional book-specific brand override;
 - audience and style requirements;
-- default variant count from 1 to 5;
+- default variant count from 1 to 5 per model;
+- one or both image models, with independent checkboxes and a preview of the
+  number of images per subject and for the complete import;
 - output profile.
 
 No subject count is required.
+
+Model selection is saved on the Book when the interpretation is confirmed.
+Selecting both models repeats the same set of composition prompts for each:
+3 variants means 3 candidates from 2.0 and 3 from 2.5 Flare for every subject.
+It doubles image-generation work, while prompt preparation happens once.
+The existing configured model remains the initial single-model default.
+Book settings allow changing the models for future imports and generations;
+already queued and historical candidates keep their recorded model.
 
 An empty Book remains available as a secondary path for publishers who want to
 add subjects later.
@@ -396,7 +408,7 @@ an additional generation batch:
 - selected subjects;
 - only subjects without a final image;
 - only subjects needing regeneration;
-- variant count from 1 to 5;
+- variant count from 1 to 5 per selected model;
 - generation settings allowed by the product.
 
 The system creates a generation batch. It must provide:
@@ -412,12 +424,21 @@ The system creates a generation batch. It must provide:
 Successful candidates from previous batches are not regenerated unless the
 publisher explicitly requests it.
 
+Both automatic and additional generations use the Book's selected models.
+Batch progress counts every candidate across all models. The model is saved
+on each candidate before generation starts and is used for every attempt,
+even if the application's configured default changes. A single-candidate
+retry retains that candidate's model and does not regenerate the other model.
+
 ### 5.7 Candidate review
 
 The primary work surface is a professional review gallery:
 
 - subjects grouped clearly;
 - candidates displayed side by side;
+- a prominent model label on every candidate, including queued, failed and
+  SVG-conversion previews: blue **2.0**, violet **2.5 Flare**;
+- matching colored card borders, with a separate green final-selection marker;
 - a temporary staging preview while a raster candidate is being converted to SVG;
 - image zoom/lightbox;
 - prompt and generation details;
@@ -429,6 +450,9 @@ The primary work surface is a professional review gallery:
 - visible history of previous generations.
 
 Only one candidate can be final for each subject.
+Model labels also appear in the image detail dialog and Generate more chat.
+Historical images use their recorded model; unknown models are shown by name,
+and missing model metadata is explicitly labelled rather than guessed.
 
 Changing the final image does not delete the previous candidate. It changes
 the current selection while preserving export history.
@@ -439,7 +463,9 @@ publisher describes the requested change in natural language, for example
 LLM receives the candidate prompt and the conversation, asks for clarification
 when needed, and returns a complete working prompt. When the publisher confirms
 it, the system creates a new approved prompt revision and one new generation
-candidate; the original candidate and prompt history remain unchanged.
+candidate using the source candidate's model; the original candidate and prompt
+history remain unchanged. This action creates one image even when the Book
+has both models selected.
 
 ### 5.8 Book progress
 
@@ -538,7 +564,8 @@ compatibility must still be verified against the actual Canva workflow.
 
 ### Generation
 
-- I can generate 1, 2, 3, 4 or 5 variants.
+- I can generate 1, 2, 3, 4 or 5 variants per model and compare both models
+  using the same prompts.
 - I can generate only missing or selected subjects.
 - I can work in multiple generation batches.
 - I can retry failed work without regenerating successful images.
@@ -629,7 +656,7 @@ The product is complete when a user can:
 4. import multiple lists without silent replacement;
 5. review and edit parsed subjects;
 6. prepare and revise prompts;
-7. generate 1–5 candidates per selected subject;
+7. generate 1–5 candidates per selected model and subject;
 8. generate multiple batches while preserving all history;
 9. select exactly one final image per subject;
 10. see clear progress and unresolved work;

@@ -1,6 +1,6 @@
 import sharp from 'sharp';
 import { prisma } from './prisma';
-import { MAX_AUTO_ATTEMPTS, GENERATION_CONCURRENCY, SVG_TRACE_INPUT_HEIGHT, SVG_TRACE_INPUT_WIDTH, WORKER_ID, clampVariantCount } from './config';
+import { MAX_AUTO_ATTEMPTS, GENERATION_CONCURRENCY, SVG_TRACE_INPUT_HEIGHT, SVG_TRACE_INPUT_WIDTH, WORKER_ID, clampVariantCount, resolveBookImageModels } from './config';
 import { createAiProvider } from './ai/openai-oauth';
 import { compileVariantPrompt, resolveCandidatePrompt } from './prompt-builder';
 import { candidateStoragePath, joinStorageKey, removeStorageObject, removeStoragePrefix, stagingStoragePath, writeStorageFile } from './storage';
@@ -69,10 +69,11 @@ export async function normalizeImageForTracing(buffer: Buffer) {
 }
 
 export async function createGenerationBatch(bookId: string, input: { subjectIds?: string[]; variantCount?: number; name?: string; quality?: string; claimId?: string }) {
-  const book = await prisma.kdpBook.findUnique({ where: { id: bookId }, select: { id: true, title: true, status: true, defaultVariantCount: true } });
+  const book = await prisma.kdpBook.findUnique({ where: { id: bookId }, select: { id: true, title: true, status: true, defaultVariantCount: true, imageModels: true } });
   if (!book) throw new Error('Book not found.');
   if (book.status !== 'active') throw new Error('This book is not available for new image generation.');
   const variantCount = clampVariantCount(input.variantCount, book.defaultVariantCount);
+  const imageModels = resolveBookImageModels(book.imageModels);
   const where = {
     bookId,
     ...(input.subjectIds?.length ? { id: { in: input.subjectIds } } : {}),
@@ -95,26 +96,29 @@ export async function createGenerationBatch(bookId: string, input: { subjectIds?
         name: input.name?.trim() || `Generation · ${new Date().toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })}`,
         variantCount,
         provider: provider.name,
-        model: provider.model,
+        model: imageModels.length === 1 ? imageModels[0] : null,
+        imageModels,
         quality: input.quality || process.env.OPENAI_OAUTH_IMAGE_QUALITY || 'low',
         subjectCount: subjects.length,
-        candidateCount: subjects.length * variantCount,
+        candidateCount: subjects.length * variantCount * imageModels.length,
       },
     });
     for (const subject of subjects) {
       const promptRevision = subject.currentPromptRevision as NonNullable<typeof subject.currentPromptRevision>;
       const batchSubject = await tx.kdpBatchSubject.create({ data: { batchId: created.id, subjectId: subject.id, promptRevisionId: promptRevision.id, variantCount } });
       await tx.kdpCandidate.createMany({
-        data: promptRevision.variants.slice(0, variantCount).map((variant) => ({
+        data: imageModels.flatMap((model) => promptRevision.variants.slice(0, variantCount).map((variant) => ({
           subjectId: subject.id,
           batchId: created.id,
           batchSubjectId: batchSubject.id,
           promptRevisionId: promptRevision.id,
           variantNumber: variant.variantNumber,
+          provider: provider.name,
+          model,
           promptUsed: buildCandidatePrompt(promptRevision, variant),
           status: 'queued',
           availableAt: new Date(),
-        })),
+        }))),
       });
       const updatedSubject = input.claimId
         ? await tx.kdpSubject.updateMany({ where: { id: subject.id, status: 'generation_claimed', promptWorkerId: input.claimId }, data: { status: 'generating', promptLockedAt: null, promptLockExpiresAt: null, promptWorkerId: null } })
@@ -292,7 +296,7 @@ export async function processCandidate(candidate: Awaited<ReturnType<typeof clai
   if (!candidate) return false;
   const candidateId = candidate.id;
   const candidateBookId = candidate.subject.bookId;
-  const provider = createAiProvider();
+  const provider = createAiProvider({ model: candidate.model || candidate.batch.model, quality: candidate.batch.quality });
   const effectivePrompt = resolveCandidatePrompt(candidate);
   const attemptNumber = (candidate.attempts[0]?.attemptNumber || 0) + 1;
   const outputDirectory = candidateStoragePath(candidate.subject.bookId, candidate.batchId, candidate.subject.position, candidate.subject.slug, candidate.id);
@@ -314,6 +318,10 @@ export async function processCandidate(candidate: Awaited<ReturnType<typeof clai
 
   try {
     attempt = await prisma.kdpGenerationAttempt.create({ data: { candidateId: candidate.id, attemptNumber, provider: provider.name, model: provider.model, status: 'running' } });
+    // Pin legacy queued candidates before the first attempt as well, including failures.
+    if (!candidate.model) {
+      await prisma.kdpCandidate.update({ where: { id: candidate.id }, data: { provider: provider.name, model: provider.model } });
+    }
     // Queued candidates created before the compiler may still contain only a
     // variant delta. Upgrade that not-yet-generated record before sending so
     // promptUsed remains the exact audit snapshot of the actual request.
@@ -431,14 +439,14 @@ export async function cancelBatch(batchId: string) {
 }
 
 export async function retryCandidate(candidateId: string) {
-  const original = await prisma.kdpCandidate.findUnique({ where: { id: candidateId }, include: { subject: true, promptRevision: { include: { variants: { orderBy: { variantNumber: 'asc' } } } } } });
+  const original = await prisma.kdpCandidate.findUnique({ where: { id: candidateId }, include: { subject: true, batch: true, promptRevision: { include: { variants: { orderBy: { variantNumber: 'asc' } } } } } });
   if (!original) throw new Error('Candidate not found.');
   if (!['failed', 'succeeded'].includes(original.status)) throw new Error('Only failed or completed candidates can be retried.');
-  const provider = createAiProvider();
+  const provider = createAiProvider({ model: original.model || original.batch.model, quality: original.batch.quality });
   const batch = await prisma.$transaction(async (tx) => {
-    const createdBatch = await tx.kdpGenerationBatch.create({ data: { bookId: original.subject.bookId, name: `Retry · ${original.subject.normalizedName}`, status: 'queued', variantCount: 1, provider: provider.name, model: provider.model, quality: process.env.OPENAI_OAUTH_IMAGE_QUALITY || 'low', subjectCount: 1, candidateCount: 1 } });
+    const createdBatch = await tx.kdpGenerationBatch.create({ data: { bookId: original.subject.bookId, name: `Retry · ${original.subject.normalizedName}`, status: 'queued', variantCount: 1, provider: provider.name, model: provider.model, imageModels: provider.model ? [provider.model] : [], quality: original.batch.quality || process.env.OPENAI_OAUTH_IMAGE_QUALITY || 'low', subjectCount: 1, candidateCount: 1 } });
     const batchSubject = await tx.kdpBatchSubject.create({ data: { batchId: createdBatch.id, subjectId: original.subjectId, promptRevisionId: original.promptRevisionId, variantCount: 1 } });
-    await tx.kdpCandidate.create({ data: { subjectId: original.subjectId, batchId: createdBatch.id, batchSubjectId: batchSubject.id, promptRevisionId: original.promptRevisionId, variantNumber: original.variantNumber, promptUsed: resolveCandidatePrompt(original), status: 'queued', availableAt: new Date() } });
+    await tx.kdpCandidate.create({ data: { subjectId: original.subjectId, batchId: createdBatch.id, batchSubjectId: batchSubject.id, promptRevisionId: original.promptRevisionId, variantNumber: original.variantNumber, promptUsed: resolveCandidatePrompt(original), provider: provider.name, model: provider.model, status: 'queued', availableAt: new Date() } });
     await tx.kdpSubject.update({ where: { id: original.subjectId }, data: { status: 'generating' } });
     return createdBatch;
   });
