@@ -1,4 +1,5 @@
 import type { ParsedImportDraft, ParsedSubject, PreparedPrompts, PromptPreparationContext } from '../types';
+import type { CoverPromptInput, CoverReferenceImage, CoverStyleAnalysisInput } from '../cover-prompt';
 
 export type GeneratedImage = {
   buffer: Buffer;
@@ -15,5 +16,13 @@ export type AiProvider = {
   chatJson(systemPrompt: string, userPrompt: string): Promise<unknown>;
   parseUnstructuredSubjects(input: string): Promise<ParsedImportDraft>;
   prepareSubjectPrompts(context: PromptPreparationContext, subject: ParsedSubject, variantCount: number): Promise<PreparedPrompts>;
+  analyzeCoverStyle(input: CoverStyleAnalysisInput): Promise<string>;
+  prepareCoverPrompt(input: CoverPromptInput): Promise<string>;
   generateImage(prompt: string): Promise<GeneratedImage>;
+  editImage(input: {
+    prompt: string;
+    image: { buffer: Buffer; contentType: string; filename: string };
+  }): Promise<GeneratedImage>;
 };
+
+export type { CoverReferenceImage };

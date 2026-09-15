@@ -21,3 +21,13 @@ test('mock import adapter returns the structured interpretation contract', async
   assert.deepEqual(draft.subjects.map((subject) => subject.rawSubject), ['One pumpkin', 'One owl']);
   assert.equal(draft.title, undefined);
 });
+
+test('mock editImage returns a color PNG instead of interior SVG', async () => {
+  const image = await createMockProvider('gpt-image-2').editImage({
+    prompt: 'cover',
+    image: { buffer: Buffer.from('x'), contentType: 'image/png', filename: 'subject.png' },
+  });
+  assert.equal(image.contentType, 'image/png');
+  assert.equal(image.extension, 'png');
+  assert.notEqual(image.contentType, 'image/svg+xml');
+});

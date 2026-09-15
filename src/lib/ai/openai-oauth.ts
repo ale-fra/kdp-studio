@@ -1,5 +1,15 @@
 import type { ParsedImportDraft, ParsedSubject } from '../types';
 import { parseModelJson } from '../json';
+import {
+  buildCoverPromptSystemPrompt,
+  buildCoverPromptUserPrompt,
+  buildCoverStyleSystemPrompt,
+  buildCoverStyleUserPrompt,
+  buildDeterministicCoverPrompt,
+  type CoverPromptInput,
+  type CoverReferenceImage,
+  type CoverStyleAnalysisInput,
+} from '../cover-prompt';
 import { buildDeterministicPrompts, buildPromptPreparationSystemPrompt, promptPreparationUserPrompt } from '../prompt-builder';
 import { createMockProvider } from './mock';
 import type { AiProvider, GeneratedImage } from './types';
@@ -7,6 +17,13 @@ import type { PromptPreparationContext } from '../types';
 
 type ChatResponse = {
   choices?: Array<{ message?: { content?: string | Array<{ text?: string }> } }>;
+};
+
+type ResponsesResponse = {
+  output_text?: string;
+  output?: Array<{
+    content?: Array<{ text?: string }>;
+  }>;
 };
 
 type ImageResponse = {
@@ -71,6 +88,44 @@ async function chatJson(systemPrompt: string, userPrompt: string) {
   return parseModelJson(text);
 }
 
+function responseText(data: ResponsesResponse) {
+  if (typeof data.output_text === 'string' && data.output_text.trim()) return data.output_text;
+  return (data.output || [])
+    .flatMap((item) => item.content || [])
+    .map((part) => part.text || '')
+    .join('');
+}
+
+async function responsesJson(systemPrompt: string, userPrompt: string, images: CoverReferenceImage[]) {
+  const response = await fetch(`${baseUrl()}/responses`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...authHeaders() },
+    body: JSON.stringify({
+      model: process.env.OPENAI_OAUTH_CHAT_MODEL || 'gpt-5.6-luna',
+      instructions: systemPrompt,
+      input: [{
+        role: 'user',
+        content: [
+          { type: 'input_text', text: userPrompt },
+          ...images.map((image) => ({ type: 'input_image', image_url: image.dataUrl, detail: 'high' })),
+        ],
+      }],
+      max_output_tokens: 16_000,
+      store: false,
+      stream: false,
+      ...(process.env.OPENAI_OAUTH_REASONING_EFFORT?.trim()
+        ? { reasoning: { effort: process.env.OPENAI_OAUTH_REASONING_EFFORT.trim() } }
+        : {}),
+    }),
+    signal: AbortSignal.timeout(120_000),
+    cache: 'no-store',
+  });
+  const data = await responseJson<ResponsesResponse>(response, 'OpenAI OAuth cover style analysis');
+  const text = responseText(data);
+  if (!text.trim()) throw new Error('OpenAI OAuth returned no usable text.');
+  return parseModelJson(text);
+}
+
 function normalizedGeneratedBuffer(buffer: Buffer) {
   if (buffer.subarray(0, 3).equals(Buffer.from([0xff, 0xd8, 0xff]))) return { extension: 'jpg' as const, contentType: 'image/jpeg' };
   if (buffer.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]))) return { extension: 'png' as const, contentType: 'image/png' };
@@ -101,6 +156,43 @@ async function generateImage(prompt: string, model: string, quality: string): Pr
   else if (item.url) {
     const imageResponse = await fetch(item.url, { signal: AbortSignal.timeout(120_000), cache: 'no-store' });
     if (!imageResponse.ok) throw new Error(`Image download failed (${imageResponse.status}).`);
+    buffer = Buffer.from(await imageResponse.arrayBuffer());
+  } else throw new Error('OpenAI OAuth returned neither b64_json nor url.');
+
+  const detected = normalizedGeneratedBuffer(buffer);
+  return {
+    buffer,
+    ...detected,
+    provider: 'openai-oauth-bridge',
+    model,
+    requestId: response.headers.get('x-request-id') || response.headers.get('x-openai-request-id') || response.headers.get('request-id') || undefined,
+  };
+}
+
+async function editImage(prompt: string, model: string, quality: string, image: { buffer: Buffer; contentType: string; filename: string }): Promise<GeneratedImage> {
+  const form = new FormData();
+  form.set('model', model);
+  form.set('prompt', prompt);
+  form.set('n', '1');
+  form.set('quality', quality);
+  form.set('size', process.env.OPENAI_OAUTH_IMAGE_SIZE || '1024x1024');
+  form.set('image', new Blob([new Uint8Array(image.buffer)], { type: image.contentType || 'image/png' }), image.filename || 'subject.png');
+  const response = await fetch(`${baseUrl()}/images/edits`, {
+    method: 'POST',
+    headers: { ...authHeaders() },
+    body: form,
+    signal: AbortSignal.timeout(timeoutMs()),
+    cache: 'no-store',
+  });
+  const data = await responseJson<ImageResponse>(response, 'OpenAI OAuth image edit');
+  const item = data.data?.[0];
+  if (!item) throw new Error('OpenAI OAuth returned no edited image.');
+
+  let buffer: Buffer;
+  if (item.b64_json) buffer = Buffer.from(item.b64_json, 'base64');
+  else if (item.url) {
+    const imageResponse = await fetch(item.url, { signal: AbortSignal.timeout(120_000), cache: 'no-store' });
+    if (!imageResponse.ok) throw new Error(`Edited image download failed (${imageResponse.status}).`);
     buffer = Buffer.from(await imageResponse.arrayBuffer());
   } else throw new Error('OpenAI OAuth returned neither b64_json nor url.');
 
@@ -181,7 +273,37 @@ export function createOpenAiOAuthProvider(options: { model?: string | null; qual
       if (!preparedSubject || !specificInstruction || !canonicalPrompt || variants.length !== variantCount) throw new Error(`Prompt preparation returned an incomplete result or ${variants.length} variants; expected ${variantCount}.`);
       return { subject: preparedSubject, specificInstruction, canonicalPrompt, variants, variantFormat: 'delta' as const };
     },
+    async analyzeCoverStyle(input: CoverStyleAnalysisInput) {
+      if (process.env.KDP_COVER_STYLE_USE_LLM === 'false') {
+        return input.brandDescription?.trim() || 'Soft pastel commercial coloring-book covers with a friendly rounded illustration language, clear high-contrast outlines, simple readable forms, gentle seasonal decoration, and generous uncluttered negative space.';
+      }
+      const result = await responsesJson(
+        buildCoverStyleSystemPrompt(),
+        buildCoverStyleUserPrompt(input),
+        input.references,
+      );
+      if (!result || typeof result !== 'object') throw new Error('Cover style analysis returned an invalid object.');
+      const row = result as Record<string, unknown>;
+      if (Object.keys(row).length !== 1 || typeof row.style_prompt !== 'string' || !row.style_prompt.trim()) {
+        throw new Error('Cover style analysis returned an incomplete result.');
+      }
+      return row.style_prompt.trim();
+    },
+    async prepareCoverPrompt(input: CoverPromptInput) {
+      if (process.env.KDP_COVER_PROMPT_USE_LLM === 'false') return buildDeterministicCoverPrompt(input);
+      const result = await chatJson(
+        buildCoverPromptSystemPrompt(),
+        buildCoverPromptUserPrompt(input),
+      );
+      if (!result || typeof result !== 'object') throw new Error('Cover prompt preparation returned an invalid object.');
+      const row = result as Record<string, unknown>;
+      if (Object.keys(row).length !== 1 || typeof row.prompt !== 'string' || !row.prompt.trim()) {
+        throw new Error('Cover prompt preparation returned an incomplete result.');
+      }
+      return row.prompt.trim();
+    },
     generateImage: (prompt) => generateImage(prompt, model, quality),
+    editImage: (input) => editImage(input.prompt, model, quality, input.image),
   };
 }
 
