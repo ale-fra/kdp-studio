@@ -3,12 +3,14 @@ import { WORKER_POLL_MS } from '@/lib/config';
 import { processQueuedPrompts } from '@/lib/prompt-service';
 import { getOldestPendingSubject, processQueuedAutomaticGenerations, processQueuedCandidatesForSubject } from '@/lib/generation-service';
 import { processQueuedVectorizations } from '@/lib/vectorization-service';
+import { processQueuedCovers } from '@/lib/cover-generation-service';
 import { ensureStorage } from '@/lib/storage';
 import { validateVectorizerConfiguration } from '@/lib/vectorizer';
 
 const sleep = (milliseconds: number) => new Promise((resolve) => setTimeout(resolve, milliseconds));
 let stopping = false;
 let vectorizationInFlight: Promise<number> | null = null;
+let coverGenerationInFlight: Promise<number> | null = null;
 
 process.on('SIGTERM', () => { stopping = true; });
 process.on('SIGINT', () => { stopping = true; });
@@ -25,6 +27,16 @@ function kickVectorizationWork() {
     .finally(() => { vectorizationInFlight = null; });
 }
 
+function kickCoverGenerationWork() {
+  if (coverGenerationInFlight) return;
+  coverGenerationInFlight = processQueuedCovers()
+    .catch((error) => {
+      console.error('KDP cover generation queue failed:', error instanceof Error ? error.message : error);
+      return 0;
+    })
+    .finally(() => { coverGenerationInFlight = null; });
+}
+
 async function processPendingSubject(subjectId: string) {
   // Keep image generation subject-scoped. SVG conversion is deliberately
   // independent and is kicked off by the background queue below.
@@ -36,6 +48,7 @@ export async function processQueueOnce() {
   // SVG conversion is independent from the subject gate and must not delay
   // prompt preparation or image generation for the next subject.
   kickVectorizationWork();
+  kickCoverGenerationWork();
 
   // A subject with pending image-generation candidates owns the worker until
   // those image calls and their retries are complete.
