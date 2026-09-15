@@ -159,10 +159,10 @@ test('sends cover edits as multipart to /images/edits', async () => {
   process.env.OPENAI_OAUTH_IMAGE_QUALITY = 'low';
   process.env.OPENAI_OAUTH_IMAGE_SIZE = '1024x1536';
   let requestedUrl = '';
-  let body: FormData | null = null;
+  let body: unknown = null;
   globalThis.fetch = async (input, init) => {
     requestedUrl = String(input);
-    body = init?.body as FormData;
+    body = init?.body ?? null;
     return new Response(JSON.stringify({ data: [{ b64_json: Buffer.from('cover-png').toString('base64') }] }), { status: 200 });
   };
   try {
@@ -172,10 +172,11 @@ test('sends cover edits as multipart to /images/edits', async () => {
       image: { buffer: Buffer.from('svg-bytes'), contentType: 'image/png', filename: 'subject.png' },
     });
     assert.equal(requestedUrl, 'http://local-service.test/v1/images/edits');
-    assert.ok(body instanceof FormData);
-    assert.equal(body.get('prompt'), 'Restyle the attached drawing into a cover.');
-    assert.equal(body.get('model'), 'gpt-image-2');
-    assert.equal(body.get('n'), '1');
+    assert.equal(typeof FormData !== 'undefined' && body instanceof FormData, true);
+    const form = body as FormData;
+    assert.equal(form.get('prompt'), 'Restyle the attached drawing into a cover.');
+    assert.equal(form.get('model'), 'gpt-image-2');
+    assert.equal(form.get('n'), '1');
     assert.equal(image.contentType, 'image/png');
     assert.equal(image.provider, 'openai-oauth-bridge');
   } finally {

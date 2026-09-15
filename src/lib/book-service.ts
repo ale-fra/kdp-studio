@@ -450,8 +450,7 @@ export async function getBookDetail(bookId: string) {
   const selectedCount = subjects.filter((subject) => Boolean(subject.finalSelection)).length;
   const candidateCount = subjects.reduce((total, subject) => total + subject.candidates.length, 0);
   const attentionCount = subjects.filter((subject) => subject.status === 'needs_attention' || subject.candidates.some((candidate) => candidate.status === 'failed')).length;
-  const { coverPromptContext, coverCandidates, selectedCover, ...publicBook } = withoutLegacyBookFields(book);
-  void selectedCover;
+  const { coverPromptContext, coverCandidates, ...publicBook } = withoutLegacyBookFields(book);
   const coverSources = mapCoverSources(
     subjects.flatMap((subject) => subject.candidates.map((candidate) => ({
       id: candidate.id,
