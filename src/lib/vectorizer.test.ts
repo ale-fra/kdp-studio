@@ -1,10 +1,32 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { SVG_TRACE_TIMEOUT_MS } from './config';
-import { SvgTraceClient } from './vectorizer';
+import { SvgTraceClient, validateVectorizerConfiguration } from './vectorizer';
 
 const validSvg = '<svg xmlns="http://www.w3.org/2000/svg" width="12" height="24" viewBox="0 0 12 24"><path d="M1 1h10v22H1z" fill="none" stroke="black"/></svg>';
 const rasterInput = { buffer: Buffer.from('png'), contentType: 'image/png', extension: 'png', fileName: 'input.png' };
+
+test('startup validation rejects malformed tracing configuration without making requests', (t) => {
+  const originalOptions = process.env.SVG_TRACE_OPTIONS_JSON;
+  const originalEndpoint = process.env.SVG_TRACE_ENDPOINT;
+  t.after(() => {
+    if (originalOptions === undefined) delete process.env.SVG_TRACE_OPTIONS_JSON;
+    else process.env.SVG_TRACE_OPTIONS_JSON = originalOptions;
+    if (originalEndpoint === undefined) delete process.env.SVG_TRACE_ENDPOINT;
+    else process.env.SVG_TRACE_ENDPOINT = originalEndpoint;
+  });
+  const fetch = t.mock.method(globalThis, 'fetch', async () => { throw new Error('Unexpected request.'); });
+  for (const raw of ['{threshold:128}', 'null', '[]']) {
+    process.env.SVG_TRACE_OPTIONS_JSON = raw;
+    assert.throws(validateVectorizerConfiguration, /SVG_TRACE_OPTIONS_JSON/);
+  }
+  process.env.SVG_TRACE_OPTIONS_JSON = '{"threshold":128}';
+  process.env.SVG_TRACE_ENDPOINT = 'file:///trace';
+  assert.throws(validateVectorizerConfiguration, /SVG_TRACE_ENDPOINT/);
+  process.env.SVG_TRACE_ENDPOINT = 'http://tracer.home/trace';
+  assert.doesNotThrow(validateVectorizerConfiguration);
+  assert.equal(fetch.mock.callCount(), 0);
+});
 
 test('sends the raster and tracer options as multipart form data', async () => {
   const originalFetch = globalThis.fetch;

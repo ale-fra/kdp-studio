@@ -16,7 +16,15 @@ cd source
 
 Create `/opt/kdp-image-variant-studio/.env.production` on the server. Keep the
 database URL, bridge token, MinIO credentials and tracer settings in that file;
-do not commit it.
+do not commit it. Use Node.js 24 LTS for deployment and both PM2 processes.
+The file is parsed as dotenv data with Node's `parseEnv`, never executed by a
+shell. Quote JSON with single quotes around the complete value, for example:
+
+```dotenv
+SVG_TRACE_OPTIONS_JSON='{"threshold":128,"turdsize":2,"alphamax":1,"opttolerance":0.2,"turnpolicy":4,"opticurve":1}'
+```
+
+Do not backslash-escape the double quotes inside this single-quoted value.
 Use the existing PVE PostgreSQL endpoint with the dedicated database
 `kdp_image_studio`, the `kdp_image_studio` schema and its dedicated application
 role. The migrations create that schema and only the application tables inside
@@ -62,13 +70,44 @@ git pull --ff-only
 ./scripts/deploy.sh
 ```
 
-The script archives the commit into an immutable release directory, runs
-`npm ci`, generates Prisma, applies migrations, builds Next.js, switches the
+The script archives the commit into an immutable release directory, validates
+the production configuration, runs `npm ci --include=dev`, generates Prisma,
+applies migrations, builds Next.js, switches the
 `current` symlink and reloads both PM2 processes. A specific commit can be
 deployed with `./scripts/deploy.sh <commit>`.
 
 The release order is intentionally migration-before-reload. If a migration or
 build fails, the current PM2 release is not switched.
+
+Both PM2 app definitions load the complete production environment explicitly.
+This is required: PM2 6.0.8 can retain old process variables when an ecosystem
+reload supplies only a partial `env`, even with `--update-env`. Settings removed
+from the file are cleared for the application keys listed in `.env.example`.
+Deployment commands use the same parser and the file overrides inherited
+shell values. A missing image model, the wrong database/schema, or malformed
+SVG options stops deployment before migrations or reload. The worker also
+validates SVG settings before claiming any image-generation work.
+
+After reload, `scripts/verify-production.cjs` checks the actual Linux process
+environment and working directory of both PM2 processes, confirms the database
+used by a live SQL query through `/api/health`, and checks process stability.
+It reports variable names on mismatch without exposing credentials. PM2 state
+is saved only after verification succeeds. To repeat the read-only check:
+
+```bash
+node scripts/verify-production.cjs /opt/kdp-image-variant-studio/.env.production
+```
+
+The health endpoint returns HTTP 503 for an unexpected production database or
+invalid SVG configuration. HTTP 200 alone does not prove that the tracer can
+convert images: validate the raster-to-SVG adapter separately with a synthetic
+PNG before resuming a failed book. This does not require an OpenAI image call.
+Do not retry a failed book as part of configuration verification.
+
+Before changing an existing process's database, check both databases for
+newer records and retain backups. A database switch does not copy books or
+their history. Recovery of books left in the previous database and any new
+generation must be handled explicitly and separately.
 
 ## Caddy
 

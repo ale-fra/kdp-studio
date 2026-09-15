@@ -1,3 +1,7 @@
+/* eslint-disable @typescript-eslint/no-require-imports -- PM2 loads CommonJS configuration. */
+const { loadProductionEnv } = require('./scripts/production-env.cjs');
+const productionEnv = loadProductionEnv();
+
 module.exports = {
   apps: [
     {
@@ -5,7 +9,7 @@ module.exports = {
       script: 'node_modules/next/dist/bin/next',
       args: 'start -p 3010',
       cwd: '/opt/kdp-image-variant-studio/current',
-      env: { NODE_ENV: 'production' },
+      env: { ...productionEnv },
     },
     {
       name: 'kdp-worker',
@@ -13,7 +17,7 @@ module.exports = {
       interpreter: 'node',
       node_args: '--import tsx',
       cwd: '/opt/kdp-image-variant-studio/current',
-      env: { NODE_ENV: 'production', WORKER_ID: 'kdp-worker-1' },
+      env: { ...productionEnv, WORKER_ID: productionEnv.WORKER_ID || 'kdp-worker-1' },
     },
   ],
 };

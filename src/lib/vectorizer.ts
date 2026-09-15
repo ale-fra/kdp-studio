@@ -50,6 +50,12 @@ function traceEndpoint() {
   return process.env.SVG_TRACE_ENDPOINT?.trim() || 'http://tracer.home/trace';
 }
 
+export function validateVectorizerConfiguration() {
+  traceOptions();
+  const endpoint = new URL(traceEndpoint());
+  if (!['http:', 'https:'].includes(endpoint.protocol)) throw new Error('SVG_TRACE_ENDPOINT must be an HTTP URL.');
+}
+
 function responseRequestId(response: Response) {
   return response.headers.get('x-request-id') || response.headers.get('x-trace-request-id') || response.headers.get('request-id') || undefined;
 }

@@ -4,6 +4,7 @@ import { processQueuedPrompts } from '@/lib/prompt-service';
 import { getOldestPendingSubject, processQueuedAutomaticGenerations, processQueuedCandidatesForSubject } from '@/lib/generation-service';
 import { processQueuedVectorizations } from '@/lib/vectorization-service';
 import { ensureStorage } from '@/lib/storage';
+import { validateVectorizerConfiguration } from '@/lib/vectorizer';
 
 const sleep = (milliseconds: number) => new Promise((resolve) => setTimeout(resolve, milliseconds));
 let stopping = false;
@@ -64,6 +65,8 @@ export async function processQueueOnce() {
 }
 
 async function main() {
+  // Reject invalid tracing settings before any image-generation credits are spent.
+  validateVectorizerConfiguration();
   await ensureStorage();
   while (!stopping) {
     try {
