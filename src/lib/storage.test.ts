@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import test from 'node:test';
-import { bookStoragePath, fileExists, joinStorageKey, removeStoragePrefix, setStorageBackendForTests, type StorageBackend, writeStorageFile } from './storage';
+import { brandReferenceStoragePath, brandStoragePath, bookStoragePath, coverStoragePath, fileExists, joinStorageKey, removeStoragePrefix, setStorageBackendForTests, type StorageBackend, writeStorageFile } from './storage';
 
 class MemoryStorage implements StorageBackend {
   objects = new Map<string, { buffer: Buffer; contentType?: string }>();
@@ -69,6 +69,20 @@ test('removes only the requested prefix and rejects unsafe prefixes', async () =
   await assert.rejects(removeStoragePrefix('outside-prefix'), /outside the configured application prefix/);
 
   await removeStoragePrefix(secondBook);
+});
+
+test('keeps brand references under an isolated brand prefix', () => {
+  const brandPath = brandStoragePath('brand-1');
+  assert.equal(brandPath, 'kdp-image-studio/brands/brand-1');
+  assert.equal(brandReferenceStoragePath('brand-1', 'reference-1', 'png'), 'kdp-image-studio/brands/brand-1/references/reference-1.png');
+});
+
+test('places cover PNGs under the book prefix so whole-book delete removes them', () => {
+  const bookId = 'book-cover-path';
+  const coverId = 'cover-1';
+  const key = coverStoragePath(bookId, coverId);
+  assert.equal(key, `${bookStoragePath(bookId)}/covers/${coverId}.png`);
+  assert.ok(key.startsWith(`${bookStoragePath(bookId)}/`));
 });
 
 test.after(() => {

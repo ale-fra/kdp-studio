@@ -175,6 +175,18 @@ export function bookStoragePath(bookId: string) {
   return joinStorageKey(STORAGE_PREFIX, 'books', bookId);
 }
 
+export function brandStoragePath(brandId: string) {
+  return joinStorageKey(STORAGE_PREFIX, 'brands', brandId);
+}
+
+export function brandReferenceStoragePath(brandId: string, referenceId: string, extension = 'bin') {
+  return joinStorageKey(brandStoragePath(brandId), 'references', `${referenceId}.${extension}`);
+}
+
+export function coverStoragePath(bookId: string, coverCandidateId: string) {
+  return joinStorageKey(bookStoragePath(bookId), 'covers', `${coverCandidateId}.png`);
+}
+
 export function bookStoragePaths(bookId: string, storedPath?: string | null) {
   const canonical = bookStoragePath(bookId);
   const paths = [canonical, stagingBookStoragePath(bookId)];

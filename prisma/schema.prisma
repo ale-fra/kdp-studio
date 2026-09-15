@@ -20,6 +20,14 @@ model KdpBook {
   imageModels        String[]             @default([])
   outputProfile      String               @default("clean_line_art")
   visualReferenceIds String[]             @default([])
+  coverSubject       String?              @db.Text
+  coverBrief         String?              @db.Text
+  coverPrompt        String?              @db.Text
+  coverPromptGeneratedAt DateTime?
+  coverPromptContext Json?
+  coverSourceCandidateIds String[]            @default([])
+  selectedCoverId    String?              @unique
+  selectedCover      KdpCoverCandidate?   @relation("BookSelectedCover", fields: [selectedCoverId], references: [id], onDelete: SetNull)
   status             String               @default("active")
   storagePath        String
   createdAt          DateTime             @default(now())
@@ -29,6 +37,7 @@ model KdpBook {
   imports            KdpImport[]
   batches            KdpGenerationBatch[]
   exports            KdpExport[]
+  coverCandidates    KdpCoverCandidate[]
 
   @@index([brandId])
   @@index([status, lastActivityAt])
@@ -36,15 +45,45 @@ model KdpBook {
 }
 
 model KdpBrand {
-  id                String    @id @default(uuid())
-  name              String    @unique
-  description       String?   @db.Text
-  artDirectorPrompt String    @db.Text
-  createdAt         DateTime  @default(now())
-  updatedAt         DateTime  @updatedAt
+  id                String               @id @default(uuid())
+  name              String               @unique
+  description       String?              @db.Text
+  artDirectorPrompt String               @db.Text
+  coverWidth        Float                @default(8.5)
+  coverHeight       Float                @default(11)
+  coverUnit         String               @default("in")
+  safeMarginTop     Float                @default(0.3)
+  safeMarginRight   Float                @default(0.3)
+  safeMarginBottom  Float                @default(0.3)
+  safeMarginLeft    Float                @default(0.3)
+  safeMarginUnit    String               @default("cm")
+  coverStylePrompt  String?              @db.Text
+  coverStyleGeneratedAt DateTime?
+  createdAt         DateTime             @default(now())
+  updatedAt         DateTime             @updatedAt
   books             KdpBook[]
+  references        KdpBrandReference[]
 
   @@index([createdAt])
+  @@schema("kdp_image_studio")
+}
+
+model KdpBrandReference {
+  id           String   @id @default(uuid())
+  brandId      String
+  brand        KdpBrand @relation(fields: [brandId], references: [id], onDelete: Cascade)
+  storagePath  String
+  originalName String
+  contentType  String
+  width        Int
+  height       Int
+  bytes        Int
+  position     Int
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  @@unique([brandId, position])
+  @@index([brandId, createdAt])
   @@schema("kdp_image_studio")
 }
 
@@ -226,6 +265,7 @@ model KdpCandidate {
   vectorizationAttempts KdpVectorizationAttempt[]
   finalSelection    KdpFinalSelection?
   exportItems       KdpExportItem[]
+  coverSources      KdpCoverCandidate[]
 
   @@unique([batchSubjectId, model, variantNumber])
   @@index([subjectId, createdAt])
@@ -291,6 +331,63 @@ model KdpFinalSelection {
   createdAt  DateTime     @default(now())
   updatedAt  DateTime     @updatedAt
 
+  @@schema("kdp_image_studio")
+}
+
+model KdpCoverCandidate {
+  id                 String            @id @default(uuid())
+  bookId             String
+  book               KdpBook           @relation(fields: [bookId], references: [id], onDelete: Cascade)
+  sourceCandidateId  String
+  sourceCandidate    KdpCandidate      @relation(fields: [sourceCandidateId], references: [id], onDelete: Restrict)
+  sourceSubjectName  String
+  promptUsed         String            @db.Text
+  status             String            @default("queued")
+  outputPath         String?
+  contentType        String?
+  width              Int?
+  height             Int?
+  bytes              Int?
+  provider           String?
+  model              String?
+  errorMessage       String?           @db.Text
+  attemptCount       Int               @default(0)
+  availableAt        DateTime          @default(now())
+  lockedAt           DateTime?
+  lockExpiresAt      DateTime?
+  workerId           String?
+  createdAt          DateTime          @default(now())
+  updatedAt          DateTime          @updatedAt
+  attempts           KdpCoverAttempt[]
+  selectedForBooks   KdpBook[]         @relation("BookSelectedCover")
+
+  @@index([bookId, createdAt])
+  @@index([status, availableAt])
+  @@index([sourceCandidateId])
+  @@schema("kdp_image_studio")
+}
+
+model KdpCoverAttempt {
+  id            String            @id @default(uuid())
+  coverId       String
+  cover         KdpCoverCandidate @relation(fields: [coverId], references: [id], onDelete: Cascade)
+  attemptNumber Int
+  provider      String?
+  model         String?
+  status        String            @default("running")
+  outputPath    String?
+  contentType   String?
+  width         Int?
+  height        Int?
+  bytes         Int?
+  requestId     String?
+  errorMessage  String?           @db.Text
+  startedAt     DateTime          @default(now())
+  finishedAt    DateTime?
+  createdAt     DateTime          @default(now())
+
+  @@unique([coverId, attemptNumber])
+  @@index([coverId, createdAt])
   @@schema("kdp_image_studio")
 }
 
