@@ -13,11 +13,11 @@ test('accepts either model or both, and rejects empty or unsupported selections'
   }
 });
 
-test('saved book selections survive changes to the configured default', () => {
+test('new books default to both models while legacy empty books keep the configured fallback', () => {
   const original = process.env.OPENAI_OAUTH_IMAGE_MODEL;
   try {
     process.env.OPENAI_OAUTH_IMAGE_MODEL = 'gpt-image-2.5-flare';
-    assert.deepEqual(defaultImageModels(), ['gpt-image-2.5-flare']);
+    assert.deepEqual(defaultImageModels(), ['gpt-image-2', 'gpt-image-2.5-flare']);
     assert.deepEqual(resolveBookImageModels([]), ['gpt-image-2.5-flare']);
     assert.deepEqual(resolveBookImageModels(['gpt-image-2']), ['gpt-image-2']);
   } finally {

@@ -1,17 +1,19 @@
+import type { ReactNode } from 'react';
 import Link from 'next/link';
 import { ThemeSelector } from './theme-selector';
 
-export function AppShell({ children, active = 'books' }: { children: React.ReactNode; active?: 'books' | 'brands' }) {
+export function AppShell({ children, active = 'books', subnav }: { children: ReactNode; active?: 'books' | 'brands'; subnav?: ReactNode }) {
   return (
     <div className="app-shell">
-      <aside className="sidebar">
+      <aside className={`sidebar ${subnav ? 'has-book-nav' : ''}`}>
         <Link href="/" className="brand-lockup">
           <span className="brand-mark">K</span>
           <span className="brand-name">KDP Studio</span>
         </Link>
         <nav className="nav" aria-label="Main navigation">
-          <Link href="/" aria-current={active === 'books' ? 'page' : undefined} className={`nav-link ${active === 'books' ? 'active' : ''}`}><span className="nav-icon" aria-hidden="true">▦</span><span>Books</span></Link>
+          <Link href="/" aria-current={active === 'books' && !subnav ? 'page' : undefined} className={`nav-link ${active === 'books' ? 'active' : ''}`}><span className="nav-icon" aria-hidden="true">▦</span><span>Books</span></Link>
         </nav>
+        {subnav}
         <div className="sidebar-tools">
           <nav className="nav" aria-label="Configuration">
             <Link href="/brands" aria-current={active === 'brands' ? 'page' : undefined} className={`nav-link ${active === 'brands' ? 'active' : ''}`}><span className="nav-icon" aria-hidden="true">✦</span><span>Brands</span></Link>

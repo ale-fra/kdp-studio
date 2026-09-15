@@ -7,11 +7,12 @@ export function ImageModelBadge({ model }: { model: string | null | undefined })
   return <span className={`image-model-badge model-${presentation.tone}`} title={model || undefined}>{presentation.label}</span>;
 }
 
-export function ImageModelSelector({ value, onChange, variants, subjectCount }: {
+export function ImageModelSelector({ value, onChange, variants, subjectCount, showSummary = true }: {
   value: string[];
   onChange: (models: string[]) => void;
   variants: number;
   subjectCount?: number;
+  showSummary?: boolean;
 }) {
   return <fieldset className="image-model-selector">
     <legend>Image models</legend>
@@ -23,6 +24,6 @@ export function ImageModelSelector({ value, onChange, variants, subjectCount }: 
         <span>{variants} {variants === 1 ? 'variant' : 'variants'}</span>
       </label>)}
     </div>
-    <p className={`image-model-summary ${value.length ? '' : 'invalid'}`} aria-live="polite">{generationSummary(value, variants, subjectCount)}</p>
+    {showSummary ? <p className={`image-model-summary ${value.length ? '' : 'invalid'}`} aria-live="polite">{generationSummary(value, variants, subjectCount)}</p> : null}
   </fieldset>;
 }

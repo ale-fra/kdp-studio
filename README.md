@@ -46,7 +46,7 @@ in `.env`. The browser never calls the local service, tracer service or MinIO.
 New book creation starts with a source-first page: paste free-form text, an
 editorial draft or CSV, then review the interpreted title and subjects before
 the Book is created. The original source is preserved with the initial import.
-Existing books can still receive appended imports from their Subjects tab.
+Existing books can still receive appended imports from Book content → Subjects.
 The web UI accepts a CSV, one subject per line, or an editorial-order
 mega-prompt. Book-level direction is inferred from the book title and the
 current subject catalog when prompts are prepared. CSV headers may include `position`, `subject`,
@@ -66,8 +66,8 @@ Prompt preparation and the first image generation are queued automatically for
 newly imported subjects, and support 1–5 variants per subject. The worker
 prepares one subject at a time and does not advance to the next subject until
 the current image generation and retries are complete. SVG conversion runs in
-its own background queue. The Prompt studio and Generation tabs remain
-available for review, retries and explicit additional batches.
+its own background queue. Prompt studio and Generation remain
+available under Book content for review, retries and explicit additional batches.
 
 ## Production shape
 

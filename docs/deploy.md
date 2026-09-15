@@ -46,6 +46,11 @@ This setting is not sent to image generation; image requests use
 `OPENAI_OAUTH_IMAGE_MODEL`, `OPENAI_OAUTH_IMAGE_QUALITY` and
 `OPENAI_OAUTH_IMAGE_SIZE`.
 
+Cover-style extraction reads Brand references from private object storage and
+sends bounded, normalized image data to the bridge's Responses endpoint. The
+browser still never calls the bridge or MinIO, and the bridge does not need to
+download a URL from the application.
+
 Provision the MinIO bucket named by `KDP_STORAGE_BUCKET` before the first
 release. Keep it private, non-versioned and accessible to the web/worker role
 for `PutObject`, `GetObject`, `HeadObject`, `ListObjectsV2` and deletes. Set

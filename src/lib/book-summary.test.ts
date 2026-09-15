@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { bookSectionUrl, getBookHomeState, isReadyForReview, subjectNeedsAttention, summarizeBookSubjects, type SubjectState } from './book-summary';
+import { bookNavDefaultSection, bookNavGroup, bookSectionUrl, getBookHomeState, isBookSection, isReadyForReview, subjectNeedsAttention, summarizeBookSubjects, type SubjectState } from './book-summary';
 
 const ready = { status: 'succeeded', normalizedPath: 'private/book/candidate.svg' };
 const failed = { status: 'failed', normalizedPath: null };
@@ -81,4 +81,15 @@ test('automatic prompt work offers progress instead of asking for another genera
   const state = getBookHomeState({ progress: summarizeBookSubjects([subject({ status: 'prompt_queued', candidates: [] })]), exports: [] });
   assert.equal(state.label, 'Preparing prompts');
   assert.deepEqual(state.action, { label: 'View progress', tab: 'prompts' });
+});
+
+test('book workspace URLs keep cover and content sections in the tab query', () => {
+  assert.equal(isBookSection('cover'), true);
+  assert.equal(isBookSection('gallery'), false);
+  assert.equal(bookSectionUrl('book-1', 'cover'), '/books/book-1?tab=cover');
+  assert.equal(bookNavGroup('overview'), 'overview');
+  assert.equal(bookNavGroup('cover'), 'cover');
+  assert.equal(bookNavGroup('review'), 'content');
+  assert.equal(bookNavDefaultSection('cover'), 'cover');
+  assert.equal(bookNavDefaultSection('content'), 'subjects');
 });

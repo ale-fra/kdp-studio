@@ -5,6 +5,7 @@ import { ChangeEvent, FormEvent, useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { AppShell } from '../../components/app-shell';
 import { ImageModelSelector } from '../../components/image-models';
+import { IMAGE_MODELS } from '@/lib/image-models';
 
 type PreviewSubject = { position?: number; rawSubject: string; constraints?: string; variantNotes?: string };
 type ParseNotice = { code: string; message: string; position?: number };
@@ -41,7 +42,7 @@ export default function NewBookPage() {
   const [brandId, setBrandId] = useState('');
   const [brandOverride, setBrandOverride] = useState('');
   const [variants, setVariants] = useState(3);
-  const [imageModels, setImageModels] = useState<string[]>([]);
+  const [imageModels, setImageModels] = useState<string[]>(() => IMAGE_MODELS.map((model) => model.id));
   const [brands, setBrands] = useState<BrandOption[]>([]);
   const [emptyTitle, setEmptyTitle] = useState('');
   const [busy, setBusy] = useState<'analyze' | 'create' | 'empty' | null>(null);
@@ -224,7 +225,7 @@ export default function NewBookPage() {
               <div className="field"><label htmlFor="interpreted-variants">Variants per model</label><select id="interpreted-variants" value={variants} onChange={(event) => setVariants(Number(event.target.value))}>{[1, 2, 3, 4, 5].map((value) => <option value={value} key={value}>{value}</option>)}</select></div>
               <div className="field"><label htmlFor="interpreted-override">Book-specific override</label><input id="interpreted-override" value={brandOverride} onChange={(event) => setBrandOverride(event.target.value)} placeholder="Optional" /></div>
             </div>
-            <ImageModelSelector value={imageModels} onChange={setImageModels} variants={variants} subjectCount={preview.subjects.length} />
+            <ImageModelSelector value={imageModels} onChange={setImageModels} variants={variants} subjectCount={preview.subjects.length} showSummary={false} />
           </section>
 
           <section className="card card-pad stack">

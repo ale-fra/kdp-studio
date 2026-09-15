@@ -65,8 +65,27 @@ export function summarizeBookSubjects(subjects: SubjectState[]) {
 }
 
 export type BookProgress = ReturnType<typeof summarizeBookSubjects>;
-export type BookSection = 'overview' | 'subjects' | 'prompts' | 'generate' | 'review' | 'exports';
+export type BookSection = 'overview' | 'cover' | 'subjects' | 'prompts' | 'generate' | 'review' | 'exports';
+export type BookNavGroup = 'overview' | 'cover' | 'content';
 export type BookReviewFilter = 'all' | 'ready' | 'missing' | 'selected' | 'failed' | 'attention';
+
+export const BOOK_SECTIONS: BookSection[] = ['overview', 'cover', 'subjects', 'prompts', 'generate', 'review', 'exports'];
+export const BOOK_CONTENT_SECTIONS: BookSection[] = ['subjects', 'prompts', 'generate', 'review', 'exports'];
+
+export function isBookSection(value: string | null): value is BookSection {
+  return Boolean(value && (BOOK_SECTIONS as string[]).includes(value));
+}
+
+export function bookNavGroup(section: BookSection): BookNavGroup {
+  if (section === 'overview' || section === 'cover') return section;
+  return 'content';
+}
+
+export function bookNavDefaultSection(group: BookNavGroup): BookSection {
+  if (group === 'overview') return 'overview';
+  if (group === 'cover') return 'cover';
+  return 'subjects';
+}
 
 export type BookSummary = {
   id: string;
