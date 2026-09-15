@@ -462,7 +462,8 @@ retry retains that candidate's model and does not regenerate the other model.
 The primary work surface is a professional review gallery:
 
 - subjects grouped clearly;
-- candidates displayed side by side;
+- candidates displayed side by side in a compact six-column desktop comparison row when space allows;
+- clicking a candidate image opens the full image detail/lightbox;
 - a prominent model label on every candidate, including queued, failed and
   SVG-conversion previews: blue **2.0**, violet **2.5 Flare**;
 - matching colored card borders, with a separate green final-selection marker;
@@ -473,26 +474,26 @@ The primary work surface is a professional review gallery:
 - filters for failed candidates;
 - sort by position, activity or status;
 - Set as final action;
-- Generate more action;
+- Improve image action;
 - visible history of previous generations.
 
 Only one candidate can be final for each subject.
-Model labels also appear in the image detail dialog and Generate more chat.
+Model labels also appear in the image detail dialog and Improve image chat.
 Historical images use their recorded model; unknown models are shown by name,
 and missing model metadata is explicitly labelled rather than guessed.
 
 Changing the final image does not delete the previous candidate. It changes
 the current selection while preserving export history.
 
-Generate more opens a prompt-editing chat for the chosen candidate. The
+Improve image opens a prompt-editing chat for the chosen candidate. The
 publisher describes the requested change in natural language, for example
 “simplify the image by removing the feathers from the wings”. The server-side
 LLM receives the candidate prompt and the conversation, asks for clarification
 when needed, and returns a complete working prompt. When the publisher confirms
 it, the system creates a new approved prompt revision and one new generation
-candidate using the source candidate's model; the original candidate and prompt
-history remain unchanged. This action creates one image even when the Book
-has both models selected.
+candidate per selected model. The source candidate's model is selected by
+default, but the publisher can add another public model; the original
+candidate and prompt history remain unchanged.
 
 ### 5.8 Book progress
 

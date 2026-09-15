@@ -116,7 +116,7 @@ function originalCandidate() {
   };
 }
 
-test('retry and Generate more preserve the source model and create exactly one new candidate', async (t) => {
+test('retry and Improve image preserve the source model and create exactly one new candidate', async (t) => {
   const { batches, candidates } = stubWrites(t);
   stubPrisma(t, prisma.kdpCandidate, 'findUnique', (async () => originalCandidate()) as never);
   stubPrisma(t, prisma.kdpBook, 'findUnique', (async () => ({ status: 'active' })) as never);
@@ -128,6 +128,20 @@ test('retry and Generate more preserve the source model and create exactly one n
   assert.ok(candidates.every((candidate) => candidate.model === 'gpt-image-2'));
   assert.ok(batches.every((batch) => batch.candidateCount === 1 && batch.quality === 'medium'));
   assert.deepEqual(batches.map((batch) => batch.imageModels), [['gpt-image-2'], ['gpt-image-2']]);
+});
+
+test('Improve image can target the selected models instead of the source model', async (t) => {
+  const { batches, candidates } = stubWrites(t);
+  stubPrisma(t, prisma.kdpCandidate, 'findUnique', (async () => originalCandidate()) as never);
+  stubPrisma(t, prisma.kdpBook, 'findUnique', (async () => ({ status: 'active' })) as never);
+  stubPrisma(t, prisma.kdpPromptRevision, 'findFirst', (async () => ({ revisionNumber: 1 })) as never);
+  stubPrisma(t, prisma.kdpPromptRevision, 'create', (async () => ({ id: 'revision-2' })) as never);
+  await generateMoreFromCandidate('original', 'Revised complete prompt', models);
+  assert.equal(candidates.length, 2);
+  assert.deepEqual(candidates.map((candidate) => candidate.model), models);
+  assert.equal(batches[0].candidateCount, 2);
+  assert.equal(batches[0].model, null);
+  assert.deepEqual(batches[0].imageModels, models);
 });
 
 test('the worker sends the candidate model on failures and retries instead of using a changed default', async (t) => {

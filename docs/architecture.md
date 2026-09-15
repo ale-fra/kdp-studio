@@ -82,7 +82,7 @@ Prompt revisions keep the canonical prompt separate from composition-only
 variant instructions. A server-side prompt compiler combines them into the
 complete prompt stored in each immutable candidate `promptUsed` snapshot. The
 revision records a `delta` or `full` variant format so historical deterministic,
-LLM and Generate-more revisions can be replayed without guessing. The image
+LLM and Improve image revisions can be replayed without guessing. The image
 provider is never called with an uncompiled delta.
 
 Books store an `imageModels` array. New books snapshot the explicitly selected
@@ -94,9 +94,10 @@ models. Candidates store provider/model before entering the queue and are
 unique by batch-subject, model and variant number. The adapter receives each
 candidate's saved model and the batch quality without changing global process
 configuration, so parallel requests and retries cannot switch models.
-Generate more and individual retries keep the source model and create one
-new candidate. The browser receives only public model identifiers; bridge
-endpoints and credentials remain server-side.
+Improve image defaults to the source candidate's model, but can target any
+selected public model and creates one new candidate per selected model.
+Individual retries keep the source model. The browser receives only public
+model identifiers; bridge endpoints and credentials remain server-side.
 
 New-book onboarding analyzes source text through a server-side preview route
 before a Book exists. Free-form input may be normalized by the AI adapter into
@@ -131,8 +132,8 @@ Generation and SVG conversion have independent retry and lease state. Every
 generation action creates new candidate history; it never replaces an earlier
 candidate.
 
-The review gallery's Generate more chat is handled by a server-side Next.js
+The review gallery's Improve image chat is handled by a server-side Next.js
 route. It sends the current candidate prompt and the bounded conversation to
 the configured AI provider; the browser never calls the OpenAI OAuth bridge.
-Confirming the revised prompt creates a new prompt revision and a one-candidate
-generation batch in one database transaction.
+Confirming the revised prompt creates a new prompt revision and a generation
+batch with one candidate per selected model in one database transaction.

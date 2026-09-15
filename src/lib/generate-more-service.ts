@@ -1,5 +1,6 @@
 import { prisma } from './prisma';
 import { createAiProvider } from './ai/openai-oauth';
+import { parseImageModels } from './image-models';
 import { buildBookContextReference, buildPromptSourceDirections, resolveCandidatePrompt, stripBrandOutputInstructions } from './prompt-builder';
 import type { BookSubjectReference } from './types';
 
@@ -169,7 +170,7 @@ export async function chatForGenerateMore(candidateId: string, rawMessages: unkn
   return { reply, prompt: truncate(prompt, MAX_PROMPT_LENGTH), ready };
 }
 
-export async function generateMoreFromCandidate(candidateId: string, prompt: string) {
+export async function generateMoreFromCandidate(candidateId: string, prompt: string, requestedModels?: unknown) {
   const cleanPrompt = prompt.trim();
   if (!cleanPrompt) throw new Error('A revised prompt is required before generating the image.');
   if (cleanPrompt.length > MAX_PROMPT_LENGTH) throw new Error('The revised prompt is too long.');
@@ -198,10 +199,18 @@ export async function generateMoreFromCandidate(candidateId: string, prompt: str
     },
   });
   if (!candidate) throw new Error('Candidate not found.');
-  if (candidate.status !== 'succeeded') throw new Error('Generate more is available after an image has completed.');
+  if (candidate.status !== 'succeeded') throw new Error('Improve image is available after an image has completed.');
   if (candidate.subject.book.status !== 'active') throw new Error('This book is not available for new image generation.');
 
-  const provider = createAiProvider({ model: candidate.model || candidate.batch.model, quality: candidate.batch.quality });
+  const quality = candidate.batch.quality || process.env.OPENAI_OAUTH_IMAGE_QUALITY || 'low';
+  const sourceModel = candidate.model || candidate.batch.model;
+  const fallbackProvider = sourceModel ? null : createAiProvider({ quality });
+  const imageModels = requestedModels === undefined
+    ? [sourceModel || fallbackProvider?.model || 'gpt-image-2']
+    : parseImageModels(requestedModels);
+  const providers = imageModels.map((model) => createAiProvider({ model, quality }));
+  const firstProvider = providers[0];
+  if (!firstProvider) throw new Error('Select at least one image model.');
   const promptContext = {
     brandName: candidate.subject.book.brand?.name,
     brandPrompt: candidate.subject.book.brand?.artDirectorPrompt,
@@ -240,15 +249,15 @@ export async function generateMoreFromCandidate(candidateId: string, prompt: str
     const batch = await tx.kdpGenerationBatch.create({
       data: {
         bookId: candidate.subject.bookId,
-        name: `Generate more · ${candidate.subject.normalizedName}`,
+        name: `Improve image · ${candidate.subject.normalizedName}`,
         status: 'queued',
         variantCount: 1,
-        provider: provider.name,
-        model: provider.model,
-        imageModels: provider.model ? [provider.model] : [],
-        quality: candidate.batch.quality || process.env.OPENAI_OAUTH_IMAGE_QUALITY || 'low',
+        provider: firstProvider.name,
+        model: providers.length === 1 ? firstProvider.model : null,
+        imageModels: providers.map((provider, index) => provider.model || imageModels[index]),
+        quality,
         subjectCount: 1,
-        candidateCount: 1,
+        candidateCount: providers.length,
       },
     });
     const batchSubject = await tx.kdpBatchSubject.create({
@@ -259,25 +268,29 @@ export async function generateMoreFromCandidate(candidateId: string, prompt: str
         variantCount: 1,
       },
     });
-    const createdCandidate = await tx.kdpCandidate.create({
-      data: {
-        subjectId: candidate.subjectId,
-        batchId: batch.id,
-        batchSubjectId: batchSubject.id,
-        promptRevisionId: revision.id,
-        variantNumber: 1,
-        promptUsed: cleanPrompt,
-        provider: provider.name,
-        model: provider.model,
-        status: 'queued',
-        availableAt: new Date(),
-      },
-    });
+    const candidateIds: string[] = [];
+    for (const provider of providers) {
+      const createdCandidate = await tx.kdpCandidate.create({
+        data: {
+          subjectId: candidate.subjectId,
+          batchId: batch.id,
+          batchSubjectId: batchSubject.id,
+          promptRevisionId: revision.id,
+          variantNumber: 1,
+          promptUsed: cleanPrompt,
+          provider: provider.name,
+          model: provider.model,
+          status: 'queued',
+          availableAt: new Date(),
+        },
+      });
+      candidateIds.push(createdCandidate.id);
+    }
     await tx.kdpSubject.update({
       where: { id: candidate.subjectId },
       data: { currentPromptRevisionId: revision.id, status: 'generating', promptError: null },
     });
     await tx.kdpBook.update({ where: { id: candidate.subject.bookId }, data: { lastActivityAt: new Date() } });
-    return { batchId: batch.id, revisionId: revision.id, candidateId: createdCandidate.id };
+    return { batchId: batch.id, revisionId: revision.id, candidateId: candidateIds[0], candidateIds };
   });
 }

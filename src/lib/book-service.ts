@@ -407,7 +407,7 @@ export async function getBookDetail(bookId: string) {
     candidates: subject.candidates.map((candidate) => ({
       ...candidate,
       // Keep promptUsed as the immutable historical request, while exposing
-      // a compiled working prompt for legacy candidates in Generate more.
+      // a compiled working prompt for legacy candidates in Improve image.
       workingPrompt: resolveCandidatePrompt(candidate),
       imageUrl: candidateImageUrl(candidate),
     })),

@@ -41,7 +41,7 @@ verification. `OPENAI_OAUTH_BASE_URL` remains a legacy fallback for existing
 environments.
 
 Set `OPENAI_OAUTH_REASONING_EFFORT` (for example `medium`) for the server-side
-chat calls used by import normalization, prompt preparation and Generate more.
+chat calls used by import normalization, prompt preparation and Improve image.
 This setting is not sent to image generation; image requests use
 `OPENAI_OAUTH_IMAGE_MODEL`, `OPENAI_OAUTH_IMAGE_QUALITY` and
 `OPENAI_OAUTH_IMAGE_SIZE`.

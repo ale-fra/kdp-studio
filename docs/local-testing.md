@@ -103,16 +103,27 @@ position,subject,constraints,variant_notes
    imported subjects enter the automatic path.
 7. Open the review gallery, inspect candidate details/lightbox, and select
    exactly one final image per subject. Generating again must leave older
-   candidates available.
+   candidates available. On a wide desktop viewport, confirm that six
+   candidate images fit on one subject row; click an image to open the full
+   details/lightbox. In the detail view, confirm the model badge sits beside
+   the close button, the provider notice is absent, and the prompt is a
+   fixed-height selectable text block with internal overflow. Confirm that
+   succeeded candidates expose **Set as final** and **Improve image** actions
+   in the detail view. Review cards should have no separate Details action;
+   clicking the image is the entry point. On narrower
+   viewports the gallery should reduce the column count without horizontal
+   clipping.
    Confirm that **Prompt used** contains the shared black-and-white line-art
    requirements and the selected composition instruction. The variant editor
    should describe variants as composition instructions, not standalone
    prompts.
-8. From a succeeded candidate, click Generate more. In the prompt chat describe
-   a concrete change, verify that the working prompt is updated, and confirm
-   Generate image with this prompt. Verify that a new candidate appears after
-   the worker completes, the prompt revision history has a new `chat` revision,
-   and the original candidate remains available.
+8. From a succeeded candidate, click Improve image. Verify that the source
+   candidate's model is selected by default in the checkbox selector; select
+   the other model as well, describe a concrete change in the prompt chat,
+   and confirm Create improved image. Verify that one new candidate per
+   selected model appears after the worker completes, the prompt revision
+   history has a new `chat` revision, and the original candidate remains
+   available.
 9. Export before all subjects are complete, then export again after completing
    the remaining subjects. Verify both export modes: **Final images only**
    contains the current final selections, while **All generated images** also
@@ -190,12 +201,13 @@ selections and exports are not required for this acceptance path.
    same three prompts for each model, with model metadata present immediately.
 3. In **Review gallery**, verify the blue **2.0** and violet **2.5 Flare**
    labels and borders on queued, converting, succeeded and failed candidates.
-   Compare the same variant side by side. Open image details and confirm the
+   Compare the same variant side by side. Click an image to open its details and confirm the
    label agrees with the candidate. Choose a final from either model; the
    green final marker must preserve the model color and only one final may
    remain selected.
-4. Retry one failed candidate and use **Generate more** on one succeeded
-   candidate. Each action creates one candidate with its source model.
+4. Retry one failed candidate and use **Improve image** on one succeeded
+   candidate. The source model should be checked by default; selecting both
+   models creates one new candidate per selected model.
    Request an additional generation with both models and verify the full
    multiplicative count and historical images remain available.
 5. Change Book settings to one model while other candidates are queued.
