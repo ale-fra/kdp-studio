@@ -5,6 +5,22 @@ already running on PVE. Docker is deliberately not the first deployment
 method: PM2 keeps the web process, worker and local OAuth bridge integration
 simple while the database remains outside the LXC.
 
+## Current production target
+
+The live deployment verified on 2026-09-16 is:
+
+- PVE 9 host `pve-new`, LXC 229 (`kdp-studio`), internal address
+  `192.168.68.36`.
+- Application root `/opt/kdp-image-variant-studio`, with immutable release
+  directories under `releases/` and `current` pointing to the active release.
+- `pm2-kdp-studio.service`, running both PM2 processes as user `kdp-studio`
+  with `PM2_HOME=/home/kdp-studio/.pm2`.
+- Caddy hostname `kdp-studio.home`, forwarding to the web process on port
+  `3010`; the worker has no public port.
+
+The `yyc-studio` host is the separate YYC LXC and must not be used for this
+application. Keep its storage, database and process manager independent.
+
 ## One-time server setup
 
 ```bash
@@ -68,7 +84,8 @@ it is independent from the final KDP canvas. The tracer is called only by
 
 ## Release deployment
 
-From the checked-out repository on the server:
+When the production host has a checked-out copy of this repository, the
+standard release command is:
 
 ```bash
 git pull --ff-only
@@ -83,6 +100,31 @@ deployed with `./scripts/deploy.sh <commit>`.
 
 The release order is intentionally migration-before-reload. If a migration or
 build fails, the current PM2 release is not switched.
+
+The current `kdp-studio` installation is deployed from the workstation rather
+than from a repository checkout inside the LXC. For that target, transfer the
+selected commit as a Git archive to a new release directory on `pve-new` and
+LXC 229, then run the same release steps as the `kdp-studio` user:
+
+```bash
+git archive <commit> | ssh pve-new \
+  "pct exec 229 -- tar -x -C /opt/kdp-image-variant-studio/releases/<commit>"
+```
+
+After extracting and setting ownership, the target-specific sequence is:
+
+1. Validate `.env.production` with `scripts/production-env.cjs`.
+2. Run `npm ci --include=dev`, `npm run db:generate`,
+   `npm run db:deploy` and `npm run build` in the new release directory.
+3. Point `/opt/kdp-image-variant-studio/current` at the new release.
+4. Run `pm2 startOrReload .../current/ecosystem.config.cjs --update-env` and
+   `pm2 save` with `PM2_HOME=/home/kdp-studio/.pm2`.
+5. Run `scripts/verify-production.cjs` before treating the release as live.
+
+Do not copy `.env.production` into the archive or transfer it through Git.
+The release directory is switched only after validation, migrations and the
+build succeed. If any step fails, leave `current` and the running PM2 release
+unchanged.
 
 Both PM2 app definitions load the complete production environment explicitly.
 This is required: PM2 6.0.8 can retain old process variables when an ecosystem
@@ -108,6 +150,22 @@ invalid SVG configuration. HTTP 200 alone does not prove that the tracer can
 convert images: validate the raster-to-SVG adapter separately with a synthetic
 PNG before resuming a failed book. This does not require an OpenAI image call.
 Do not retry a failed book as part of configuration verification.
+
+### Verified release: 2026-09-16
+
+Commit `50cdb4d4034262ba9f87c03d5c3bf09b5a05d1dd` is active in the target
+LXC. Local checks passed before transfer: 102 tests, typecheck, lint and the
+production build. The release also passed remote environment validation,
+Prisma generation/migration checks, the production build and
+`verify-production.cjs` for both PM2 processes. The public health check returned
+HTTP 200 with the dedicated database, storage, SVG configuration, worker and
+`openai-oauth-bridge` provider healthy. The Brands and Book Cover screens were
+also checked through `https://kdp-studio.home`.
+
+The existing 1×1 red cover candidate from the earlier local `AI_PROVIDER=mock`
+run was intentionally preserved and was not regenerated during this release.
+It is historical test data, not evidence of a production bridge image result;
+trigger an explicit cover generation when a real image is required.
 
 Before changing an existing process's database, check both databases for
 newer records and retain backups. A database switch does not copy books or

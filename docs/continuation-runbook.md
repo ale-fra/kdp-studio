@@ -65,3 +65,20 @@ only by copying the required connection/bridge values privately; keep the
 standalone schema and MinIO credentials. Use `AI_PROVIDER=mock` only for a
 local deterministic dry run, or `AI_PROVIDER=openai_oauth_bridge` for real
 generation. Configure the server-side `SVG_TRACE_ENDPOINT` as well.
+
+## Last verified production release
+
+On 2026-09-16, commit `50cdb4d4034262ba9f87c03d5c3bf09b5a05d1dd` was released
+to PVE 9 host `pve-new`, LXC 229 (`kdp-studio`, `192.168.68.36`). The active
+release is served through `kdp-studio.home`; both `kdp-web` and `kdp-worker`
+run as `kdp-studio` under the systemd-managed PM2 home. Production validation,
+database checks, build, process-environment verification and the public health
+endpoint all passed with `AI_PROVIDER=openai_oauth_bridge`.
+
+The previously observed 1×1 red cover belongs to the historical local mock
+run and remains preserved in the book. It was not replaced as part of release
+verification. A real cover must be requested explicitly from the Book Cover
+page after reviewing its prompt and source image.
+
+See [the deployment runbook](deploy.md) for the archive-based release steps
+and the complete verification record.

@@ -77,7 +77,8 @@ remains on the existing PVE instance but uses the dedicated `kdp_image_studio`
 database, schema and role. MinIO stores permanent SVG candidates and ZIP exports; raster
 inputs are temporary objects under `staging/` and are removed after conversion.
 The OAuth bridge and tracer remain server-side and are never exposed by the
-reverse proxy. See [local testing](docs/local-testing.md) and
+reverse proxy. The currently verified target is PVE 9 host `pve-new`, LXC 229
+(`kdp-studio`) at `192.168.68.36`, published as `kdp-studio.home`. See [local testing](docs/local-testing.md) and
 [deployment](docs/deploy.md).
 
 ## Useful commands
