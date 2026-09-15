@@ -10,6 +10,8 @@ import { queuePromptPreparationForSubjects } from './prompt-service';
 import { bookStoragePath, bookStoragePaths, ensureStorage, removeStoragePrefix } from './storage';
 import { candidateImageUrl } from './candidate-image';
 import { isReadyCandidate, summarizeBookSubjects } from './book-summary';
+import { buildCoverPromptContext, isCoverPromptObsolete } from './cover-prompt';
+import { bookPreviewImageUrl, coverImageUrl, mapCoverSources } from './cover-service';
 import type { InputFormat, ImportMode, ParseResult, ParsedSubject } from './types';
 
 function jsonValue(value: unknown): Prisma.InputJsonValue {
@@ -166,6 +168,10 @@ export async function deleteBook(bookId: string) {
       if (exportIds.length) exportItemFilters.push({ exportId: { in: exportIds } });
       if (subjectIds.length) exportItemFilters.push({ subjectId: { in: subjectIds } });
       if (candidateIds.length) exportItemFilters.push({ candidateId: { in: candidateIds } });
+      await tx.kdpBook.update({ where: { id: bookId }, data: { selectedCoverId: null } });
+      await tx.kdpCoverAttempt.deleteMany({ where: { cover: { bookId } } });
+      await tx.kdpCoverCandidate.deleteMany({ where: { bookId } });
+
       if (exportItemFilters.length) await tx.kdpExportItem.deleteMany({ where: { OR: exportItemFilters } });
 
       if (subjectIds.length || candidateIds.length) {
@@ -385,7 +391,28 @@ export async function createBookWithImport(input: {
 }
 
 const detailInclude = {
-  brand: { select: { id: true, name: true, artDirectorPrompt: true } },
+  brand: {
+    select: {
+      id: true,
+      name: true,
+      artDirectorPrompt: true,
+      description: true,
+      coverWidth: true,
+      coverHeight: true,
+      coverUnit: true,
+      safeMarginTop: true,
+      safeMarginRight: true,
+      safeMarginBottom: true,
+      safeMarginLeft: true,
+      safeMarginUnit: true,
+      coverStylePrompt: true,
+      coverStyleGeneratedAt: true,
+      references: {
+        orderBy: { position: 'asc' as const },
+        select: { id: true, originalName: true, contentType: true, width: true, height: true, bytes: true, position: true, createdAt: true, updatedAt: true },
+      },
+    },
+  },
   subjects: {
     orderBy: { position: 'asc' as const },
     include: {
@@ -397,6 +424,7 @@ const detailInclude = {
   },
   batches: { orderBy: { createdAt: 'desc' as const }, take: 20 },
   exports: { orderBy: { version: 'desc' as const }, take: 20 },
+  coverCandidates: { orderBy: { createdAt: 'desc' as const } },
 } satisfies Prisma.KdpBookInclude;
 
 export async function getBookDetail(bookId: string) {
@@ -422,7 +450,60 @@ export async function getBookDetail(bookId: string) {
   const selectedCount = subjects.filter((subject) => Boolean(subject.finalSelection)).length;
   const candidateCount = subjects.reduce((total, subject) => total + subject.candidates.length, 0);
   const attentionCount = subjects.filter((subject) => subject.status === 'needs_attention' || subject.candidates.some((candidate) => candidate.status === 'failed')).length;
-  return { ...withoutLegacyBookFields(book), imageModels: resolveBookImageModels(book.imageModels), subjects, progress: { subjectCount: subjects.length, selectedCount, candidateCount, attentionCount } };
+  const { coverPromptContext, coverCandidates, selectedCover, ...publicBook } = withoutLegacyBookFields(book);
+  void selectedCover;
+  const coverSources = mapCoverSources(
+    subjects.flatMap((subject) => subject.candidates.map((candidate) => ({
+      id: candidate.id,
+      subjectId: subject.id,
+      subjectName: subject.normalizedName,
+      imageUrl: candidate.imageUrl,
+    }))),
+    book.coverSourceCandidateIds,
+  );
+  const mappedCovers = coverCandidates.map((cover) => ({
+    id: cover.id,
+    status: cover.status,
+    sourceCandidateId: cover.sourceCandidateId,
+    sourceSubjectName: cover.sourceSubjectName,
+    imageUrl: coverImageUrl(cover),
+    selected: book.selectedCoverId === cover.id,
+    errorMessage: cover.errorMessage,
+    createdAt: cover.createdAt,
+    promptUsed: cover.promptUsed,
+  }));
+  const coverPromptStale = isCoverPromptObsolete({
+    coverPrompt: book.coverPrompt,
+    savedContext: coverPromptContext,
+    current: book.brand ? buildCoverPromptContext({
+      brandId: book.brand.id,
+      title: book.title,
+      coverSubject: book.coverSubject || coverSources.map((source) => source.subjectName).join(', '),
+      coverBrief: book.coverBrief,
+      coverStylePrompt: book.brand.coverStylePrompt || '',
+      coverWidth: book.brand.coverWidth,
+      coverHeight: book.brand.coverHeight,
+      coverUnit: book.brand.coverUnit,
+      safeMarginTop: book.brand.safeMarginTop,
+      safeMarginRight: book.brand.safeMarginRight,
+      safeMarginBottom: book.brand.safeMarginBottom,
+      safeMarginLeft: book.brand.safeMarginLeft,
+      safeMarginUnit: book.brand.safeMarginUnit,
+      bookOverride: book.brandOverride,
+      sourceCandidateIds: book.coverSourceCandidateIds,
+      sourceSubjectNames: coverSources.map((source) => source.subjectName),
+    }) : null,
+  });
+  return {
+    ...publicBook,
+    coverSources,
+    coverCandidates: mappedCovers,
+    selectedCoverId: book.selectedCoverId,
+    coverPromptStale,
+    imageModels: resolveBookImageModels(book.imageModels),
+    subjects,
+    progress: { subjectCount: subjects.length, selectedCount, candidateCount, attentionCount },
+  };
 }
 
 export async function listBooks() {
@@ -432,6 +513,7 @@ export async function listBooks() {
     select: {
       id: true, title: true, createdAt: true, lastActivityAt: true,
       brand: { select: { id: true, name: true } },
+      selectedCover: { select: { id: true, status: true, outputPath: true, updatedAt: true } },
       subjects: {
         orderBy: { position: 'asc' },
         select: {
@@ -451,12 +533,15 @@ export async function listBooks() {
       },
     },
   });
-  return books.map(({ subjects, ...book }) => {
+  return books.map(({ subjects, selectedCover, ...book }) => {
     const selectedPreview = subjects.flatMap((subject) => subject.candidates.filter((candidate) => candidate.id === subject.finalSelection?.candidateId && isReadyCandidate(candidate)))[0];
     const preview = selectedPreview || subjects.flatMap((subject) => subject.candidates.filter(isReadyCandidate))[0];
     return {
       ...book,
-      previewImageUrl: preview ? candidateImageUrl({ ...preview, vectorizationInputPath: null }) : null,
+      previewImageUrl: bookPreviewImageUrl({
+        selectedCover,
+        interiorPreview: preview ? { ...preview, vectorizationInputPath: null } : null,
+      }),
       progress: summarizeBookSubjects(subjects),
     };
   });
