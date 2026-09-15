@@ -75,7 +75,6 @@ async function cancelInterruptedCover(coverId: string, attemptId?: string) {
 
 async function processCover(cover: ClaimedCover) {
   const outputPath = coverStoragePath(cover.bookId, cover.id);
-  let attemptId: string | undefined;
   let requestId: string | undefined;
 
   async function bookIsActive() {
@@ -98,8 +97,6 @@ async function processCover(cover: ClaimedCover) {
       status: 'running',
     },
   });
-  attemptId = attempt.id;
-
   try {
     const sourcePath = cover.sourceCandidate.normalizedPath;
     if (!sourcePath) throw new Error('Source drawing is missing.');
@@ -112,14 +109,14 @@ async function processCover(cover: ClaimedCover) {
     });
     requestId = generated.requestId;
     if (!(await bookIsActive())) {
-      await cancelInterruptedCover(cover.id, attemptId);
+      await cancelInterruptedCover(cover.id, attempt.id);
       return false;
     }
     const meta = await sharp(generated.buffer).metadata();
     await writeStorageFile(outputPath, generated.buffer, generated.contentType);
     if (!(await bookIsActive())) {
       await removeStorageObject(outputPath).catch(() => undefined);
-      await cancelInterruptedCover(cover.id, attemptId);
+      await cancelInterruptedCover(cover.id, attempt.id);
       return false;
     }
     await prisma.$transaction([
@@ -160,7 +157,7 @@ async function processCover(cover: ClaimedCover) {
   } catch (error) {
     if (!(await bookIsActive())) {
       await removeStorageObject(outputPath).catch(() => undefined);
-      await cancelInterruptedCover(cover.id, attemptId);
+      await cancelInterruptedCover(cover.id, attempt.id);
       return false;
     }
     const message = error instanceof Error ? error.message : 'Cover generation failed.';
