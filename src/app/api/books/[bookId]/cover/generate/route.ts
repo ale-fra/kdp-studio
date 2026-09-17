@@ -1,18 +1,11 @@
-import { NextResponse } from 'next/server';
+import { apiHandler, idempotent, readJson } from '@/lib/api';
+import { coverSchema } from '@/lib/api-schemas';
 import { queueCoverGeneration } from '@/lib/cover-service';
-
 export const runtime = 'nodejs';
-export const dynamic = 'force-dynamic';
-
-export async function POST(request: Request, { params }: { params: Promise<{ bookId: string }> }) {
+export const POST = apiHandler(async (request, { params }: { params: Promise<{ bookId: string }> }) => {
   const { bookId } = await params;
-  try {
-    const body = await request.json().catch(() => ({})) as { coverBrief?: unknown };
-    return NextResponse.json(await queueCoverGeneration(bookId, {
-      coverBrief: body.coverBrief === null || typeof body.coverBrief === 'string' ? body.coverBrief : undefined,
-    }));
-  } catch (error) {
-    const message = error instanceof Error ? error.message : 'Cover generation failed.';
-    return NextResponse.json({ error: message }, { status: message === 'Book not found.' ? 404 : 400 });
-  }
-}
+  const input = await readJson(request, coverSchema);
+  const result = await idempotent(request, bookId + ':cover', input, (tx) => queueCoverGeneration(bookId, input, tx));
+  const statusUrl = '/api/books/' + bookId + '/cover';
+  return Response.json({ ...result, status: 'queued', statusUrl }, { status: 202, headers: { Location: statusUrl } });
+});

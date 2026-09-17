@@ -1,3 +1,8 @@
 kdp-studio.home {
+    encode gzip
+    # Includes multipart framing; the application limits each file to 50 MiB.
+    request_body {
+        max_size 51MiB
+    }
     reverse_proxy 127.0.0.1:3010
 }

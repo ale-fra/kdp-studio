@@ -623,6 +623,21 @@ downloadable and reproducible.
 
 ## 6. Composition/export capability
 
+### Loading and export preparation
+
+Review loads ten subject groups at a time, with earlier candidates available
+on demand. Subjects, prompt revisions, batches, covers and exports are also
+paged; a page size never limits the contents of a book. Full prompts and
+attempt details load when opening an editor or image detail. New background
+results do not close a prompt draft or discard expanded candidate history.
+
+Export confirmation freezes the snapshot immediately. Preparation continues
+in the background and the export list shows queued, running, completed or
+failed status. Download becomes available only when complete. Retrying a
+failed export prepares the same snapshot and version. Brand cover-style
+analysis also continues in the background and can be revisited after leaving
+the page. See [API contracts](api-contracts.md) for technical details.
+
 The base final image must remain independent from presentation treatments.
 
 The export currently produces:

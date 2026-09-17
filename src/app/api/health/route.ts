@@ -3,11 +3,12 @@ import { prisma } from '@/lib/prisma';
 import { createAiProvider } from '@/lib/ai/openai-oauth';
 import { ensureStorage } from '@/lib/storage';
 import { validateVectorizerConfiguration } from '@/lib/vectorizer';
+import { apiHandler, ApiError } from '@/lib/api';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
-export async function GET() {
+export const GET = apiHandler(async () => {
   let database: 'ok' | 'error' = 'ok';
   let storage: 'ok' | 'error' = 'ok';
   let svgConfiguration: 'ok' | 'error' = 'ok';
@@ -20,5 +21,6 @@ export async function GET() {
   try { await ensureStorage(); } catch { storage = 'error'; }
   try { validateVectorizerConfiguration(); } catch { svgConfiguration = 'error'; }
   const ok = database === 'ok' && storage === 'ok' && svgConfiguration === 'ok';
+  if (!ok) throw new ApiError(503, 'HEALTH_CHECK_FAILED', `Health check failed: database=${database}, storage=${storage}, svgConfiguration=${svgConfiguration}.`);
   return NextResponse.json({ ok, database, databaseName, storage, svgConfiguration, provider: createAiProvider().name, worker: process.env.WORKER_ID || 'not reported' }, { status: ok ? 200 : 503 });
-}
+});

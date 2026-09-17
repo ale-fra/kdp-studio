@@ -1,28 +1,9 @@
-import { NextResponse } from 'next/server';
+import { apiHandler, ApiError } from '@/lib/api';
 import { prisma } from '@/lib/prisma';
-import { readStorageObject } from '@/lib/storage';
-
+import { imageResponse } from '@/lib/image-response';
 export const runtime = 'nodejs';
-export const dynamic = 'force-dynamic';
-
-export async function GET(_request: Request, { params }: { params: Promise<{ id: string }> }) {
-  const { id } = await params;
-  const cover = await prisma.kdpCoverCandidate.findUnique({
-    where: { id },
-    select: { outputPath: true, status: true, contentType: true },
-  });
-  if (!cover) return NextResponse.json({ error: 'Cover not found.' }, { status: 404 });
-  if (!cover.outputPath || cover.status !== 'succeeded') return NextResponse.json({ error: 'Image is not available.' }, { status: 404 });
-  try {
-    const object = await readStorageObject(cover.outputPath);
-    return new Response(new Uint8Array(object.buffer), {
-      headers: {
-        'Content-Type': cover.contentType || object.contentType || 'image/png',
-        'Content-Length': String(object.buffer.length),
-        'Cache-Control': 'no-store',
-      },
-    });
-  } catch {
-    return NextResponse.json({ error: 'Image object is missing.' }, { status: 404 });
-  }
-}
+export const GET = apiHandler(async (request, { params }: { params: Promise<{ id: string }> }) => {
+  const cover = await prisma.kdpCoverCandidate.findUnique({ where: { id: (await params).id }, select: { outputPath: true, status: true, updatedAt: true } });
+  if (!cover?.outputPath || cover.status !== 'succeeded') throw new ApiError(404, 'IMAGE_NOT_READY', 'Image is not available.');
+  return imageResponse(request, { objectKey: cover.outputPath, version: String(cover.updatedAt.getTime()), permanent: true, contentType: 'image/png' });
+});

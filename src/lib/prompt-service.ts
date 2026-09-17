@@ -1,5 +1,7 @@
 import { Prisma } from '@prisma/client';
 import { prisma } from './prisma';
+import { ApiError, activeBook } from './api';
+import { finishPromptOperation } from './operation-service';
 import { DEFAULT_VARIANTS, clampVariantCount } from './config';
 import { createAiProvider } from './ai/openai-oauth';
 import { buildDeterministicPrompts, buildPromptSourceDirections, normalizeSubjectName, subjectSlug } from './prompt-builder';
@@ -64,8 +66,11 @@ export async function queuePromptPreparationForSubjects(
   if (!book) throw new Error('Book not found.');
   if (book.status !== 'active') throw new Error('This book is not available for new prompt work.');
   const count = clampVariantCount(variantCount, book.defaultVariantCount || DEFAULT_VARIANTS);
-  const where = { bookId, ...(subjectIds?.length ? { id: { in: subjectIds } } : {}) };
-  const subjects = await db.kdpSubject.findMany({ where, select: { id: true } });
+  if (subjectIds && !subjectIds.length) throw new ApiError(400, 'EMPTY_SELECTION', 'Select at least one subject.');
+  const where = { bookId, ...(subjectIds ? { id: { in: subjectIds } } : {}) };
+  const subjects = await db.kdpSubject.findMany({ where, select: { id: true, status: true } });
+  if (subjectIds && subjects.length !== new Set(subjectIds).size) throw new ApiError(404, 'SUBJECT_NOT_FOUND', 'A selected subject does not belong to this book.');
+  if (subjects.some((subject) => ['prompt_queued', 'prompt_running', 'generation_queued', 'generation_claimed'].includes(subject.status))) throw new ApiError(409, 'PROMPTS_IN_PROGRESS', 'Some selected subjects are already being prepared.');
   if (!subjects.length) throw new Error('No subjects were selected.');
   await db.kdpSubject.updateMany({ where, data: { status: 'prompt_queued', promptRequestedVariantCount: count, promptAvailableAt: new Date(), promptError: null, promptLockedAt: null, promptLockExpiresAt: null, promptWorkerId: null } });
   await db.kdpBook.update({ where: { id: bookId }, data: { lastActivityAt: new Date() } });
@@ -126,6 +131,7 @@ async function createPromptRevision(subjectId: string, prompts: PreparedPrompts,
       where: { id: subjectId },
       data: { currentPromptRevisionId: revision.id, status: 'generation_queued', promptError: null, promptLockedAt: null, promptLockExpiresAt: null, promptWorkerId: null },
     });
+    await finishPromptOperation(tx, subject.promptOperationId);
     return revision;
   });
 }
@@ -153,7 +159,10 @@ export async function processPromptSubject(subject: Awaited<ReturnType<typeof cl
   } catch (error) {
     const currentBook = await prisma.kdpBook.findUnique({ where: { id: subject.bookId }, select: { status: true } }).catch(() => null);
     if (!currentBook || currentBook.status !== 'active') return false;
-    await prisma.kdpSubject.update({ where: { id: subject.id }, data: { status: 'needs_attention', promptError: error instanceof Error ? error.message : 'Prompt preparation failed.', promptLockedAt: null, promptLockExpiresAt: null, promptWorkerId: null } });
+    await prisma.$transaction(async (tx) => {
+      await tx.kdpSubject.update({ where: { id: subject.id }, data: { status: 'needs_attention', promptError: error instanceof Error ? error.message : 'Prompt preparation failed.', promptLockedAt: null, promptLockExpiresAt: null, promptWorkerId: null } });
+      await finishPromptOperation(tx, subject.promptOperationId);
+    });
   }
   return true;
 }
@@ -165,7 +174,7 @@ export async function processQueuedPrompts() {
   return 1;
 }
 
-export async function savePromptRevision(subjectId: string, input: { rawSubject?: string; constraints?: string | null; variantNotes?: string | null; canonicalPrompt: string; variants: string[]; approved?: boolean }) {
+export async function savePromptRevision(subjectId: string, input: { rawSubject?: string; constraints?: string | null; variantNotes?: string | null; canonicalPrompt: string; variants: string[]; approved?: boolean; expectedRevisionId?: string | null }) {
   const subject = await prisma.kdpSubject.findUnique({ where: { id: subjectId }, include: { book: { include: promptBookInclude }, import: { select: { detectedDirections: true } }, promptRevisions: { orderBy: { revisionNumber: 'desc' }, take: 1 } } });
   if (!subject) throw new Error('Subject not found.');
   if (!input.canonicalPrompt.trim()) throw new Error('Canonical prompt is required.');
@@ -174,6 +183,9 @@ export async function savePromptRevision(subjectId: string, input: { rawSubject?
   const rawSubject = input.rawSubject?.trim() || subject.rawSubject;
   const approved = input.approved === true;
   return prisma.$transaction(async (tx) => {
+    await activeBook(tx, subject.bookId, true);
+    const current = await tx.kdpSubject.findUniqueOrThrow({ where: { id: subjectId }, select: { currentPromptRevisionId: true, status: true } });
+    if (['prompt_queued', 'prompt_running', 'generation_queued', 'generation_claimed'].includes(current.status) || (input.expectedRevisionId !== undefined && current.currentPromptRevisionId !== input.expectedRevisionId)) throw new ApiError(409, 'PROMPT_CHANGED', 'The prompt changed or is being prepared. Refresh before saving.');
     const revision = await tx.kdpPromptRevision.create({
       data: {
         subjectId,
@@ -203,6 +215,7 @@ export async function savePromptRevision(subjectId: string, input: { rawSubject?
         promptError: null,
       },
     });
+    await tx.kdpBook.update({ where: { id: subject.bookId }, data: { lastActivityAt: new Date() } });
     return revision;
   });
 }
@@ -214,4 +227,21 @@ export async function approvePrompt(subjectId: string) {
     prisma.kdpPromptRevision.update({ where: { id: subject.currentPromptRevisionId }, data: { status: 'approved', approvedAt: new Date() } }),
     prisma.kdpSubject.update({ where: { id: subjectId }, data: { status: 'ready', promptError: null } }),
   ]);
+}
+
+export async function approvePrompts(bookId: string, revisions: Array<{ subjectId: string; revisionId: string }>) {
+  return prisma.$transaction(async (tx) => {
+    await activeBook(tx, bookId, true);
+    if (new Set(revisions.map((item) => item.subjectId)).size !== revisions.length) throw new ApiError(400, 'DUPLICATE_SUBJECT', 'Each subject must appear once.');
+    const subjects = await tx.kdpSubject.findMany({ where: { bookId, id: { in: revisions.map((item) => item.subjectId) } }, select: { id: true, status: true, currentPromptRevisionId: true } });
+    if (subjects.length !== revisions.length) throw new ApiError(404, 'SUBJECT_NOT_FOUND', 'A selected subject does not belong to this book.');
+    for (const item of revisions) {
+      const subject = subjects.find((subject) => subject.id === item.subjectId)!;
+      if (subject.currentPromptRevisionId !== item.revisionId || ['prompt_queued', 'prompt_running'].includes(subject.status)) throw new ApiError(409, 'PROMPT_CHANGED', 'A prompt changed. Refresh before approving.');
+    }
+    await tx.kdpPromptRevision.updateMany({ where: { id: { in: revisions.map((item) => item.revisionId) } }, data: { status: 'approved', approvedAt: new Date() } });
+    await tx.kdpSubject.updateMany({ where: { id: { in: subjects.map((item) => item.id) }, status: { in: ['prompt_ready', 'needs_prompt', 'ready'] } }, data: { status: 'ready', promptError: null } });
+    await tx.kdpBook.update({ where: { id: bookId }, data: { lastActivityAt: new Date() } });
+    return { approvedCount: subjects.length };
+  });
 }

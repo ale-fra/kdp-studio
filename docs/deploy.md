@@ -174,13 +174,33 @@ generation must be handled explicitly and separately.
 
 ## Caddy
 
+### API migration release
+
+The bounded API change requires migrations
+`20260916010000_bounded_api_operations` and `20260916011000_cursor_indexes`,
+followed by Prisma generation and a coordinated web/worker reload through the
+normal release script. These additive migrations preserve existing history.
+They can be applied before the new processes start; schema migration alone is
+not a deployment. New queued exports and cover styles need the updated worker.
+The migrated UI uses section endpoints and the former full-book GET returns
+410. See [API contracts](api-contracts.md) and the local acceptance path before
+releasing. The verified release above describes the earlier production code.
+
 Forward only the private hostname to the web process:
 
 ```caddyfile
 kdp-studio.home {
+    encode gzip
+    request_body {
+        max_size 51MiB
+    }
     reverse_proxy 127.0.0.1:3010
 }
 ```
 
 The worker has no public port. The bridge/local service remains private to the
 PVE network.
+
+The 51 MiB request limit includes multipart framing; the application enforces
+a 50 MiB limit per reference file and checks the streamed body before parsing.
+Validate/reload the proxy separately when deploying its configuration.

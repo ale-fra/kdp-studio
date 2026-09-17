@@ -1,5 +1,7 @@
 'use client';
 
+import { apiErrorMessage, mutationFetch } from '@/lib/client-api';
+
 import Image from 'next/image';
 import type { ChangeEvent, DragEvent, FormEvent, KeyboardEvent } from 'react';
 import { useEffect, useMemo, useState } from 'react';
@@ -202,6 +204,7 @@ export default function BrandsPage() {
   const [pendingFiles, setPendingFiles] = useState<File[]>([]);
   const [referenceToDelete, setReferenceToDelete] = useState<BrandReference | null>(null);
   const [busy, setBusy] = useState<BusyState>(null);
+  const [styleOperation, setStyleOperation] = useState<{ id: string; brandId: string } | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [dragOver, setDragOver] = useState(false);
@@ -218,7 +221,7 @@ export default function BrandsPage() {
     try {
       const response = await fetch('/api/brands', { cache: 'no-store' });
       const payload = await response.json() as Brand[] & { error?: string };
-      if (!response.ok) throw new Error(payload.error || 'Brands could not be loaded.');
+      if (!response.ok) throw new Error(apiErrorMessage(payload, 'Brands could not be loaded.'));
       setBrands(payload);
       setError(null);
       return payload;
@@ -236,6 +239,8 @@ export default function BrandsPage() {
   }, []);
 
   function closeEditor() {
+    setStyleOperation(null);
+    setBusy(null);
     setShowEditor(false);
     setReferenceToDelete(null);
     setPendingFiles([]);
@@ -244,6 +249,8 @@ export default function BrandsPage() {
   }
 
   function openNew() {
+    setStyleOperation(null);
+    setBusy(null);
     setEditingId(null);
     setDraft(EMPTY_DRAFT);
     setEditingReferences([]);
@@ -256,6 +263,8 @@ export default function BrandsPage() {
   }
 
   function openEdit(brand: Brand) {
+    setStyleOperation(null);
+    setBusy(null);
     setEditingId(brand.id);
     setDraft(draftFromBrand(brand));
     setEditingReferences(brand.references || []);
@@ -297,7 +306,7 @@ export default function BrandsPage() {
   async function refreshEditingBrand(brandId: string) {
     const response = await fetch(`/api/brands/${brandId}`, { cache: 'no-store' });
     const payload = await response.json() as Brand & { error?: string };
-    if (!response.ok) throw new Error(payload.error || 'Brand could not be reloaded.');
+    if (!response.ok) throw new Error(apiErrorMessage(payload, 'Brand could not be reloaded.'));
     setEditingId(payload.id);
     setDraft(draftFromBrand(payload));
     setEditingReferences(payload.references || []);
@@ -328,7 +337,7 @@ export default function BrandsPage() {
         body: JSON.stringify(body),
       });
       const payload = await response.json() as Brand & { error?: string };
-      if (!response.ok) throw new Error(payload.error || 'Brand could not be saved.');
+      if (!response.ok) throw new Error(apiErrorMessage(payload, 'Brand could not be saved.'));
 
       setEditingId(payload.id);
       await uploadReferences(payload.id);
@@ -348,31 +357,55 @@ export default function BrandsPage() {
     }
   }
 
+  useEffect(() => {
+    if (!editingId || !showEditor) return;
+    const controller = new AbortController();
+    void fetch(`/api/brands/${editingId}/cover-style`, { signal: controller.signal }).then((response) => response.json()).then((operation) => {
+      if (!controller.signal.aborted && ['queued', 'running'].includes(operation?.status)) { setStyleOperation({ id: operation.id, brandId: editingId }); setBusy('style'); }
+    }).catch(() => undefined);
+    return () => controller.abort();
+  }, [editingId, showEditor]);
+
+  useEffect(() => {
+    if (!styleOperation || styleOperation.brandId !== editingId || !showEditor) return;
+    let stopped = false;
+    let timer: ReturnType<typeof setTimeout>;
+    const controller = new AbortController();
+    const poll = async () => {
+      try {
+        const response = await fetch(`/api/operations/${styleOperation.id}`, { signal: controller.signal });
+        const result = await response.json();
+        if (!response.ok) throw new Error(apiErrorMessage(result));
+        if (result.status === 'failed') throw new Error(apiErrorMessage(result, 'Cover style analysis failed.'));
+        if (result.status === 'completed') {
+          if (!stopped) {
+            setDraft((current) => ({ ...current, coverStylePrompt: result.result.coverStylePrompt }));
+            setStyleGeneratedAt(new Date().toISOString());
+            setBrands((current) => current.map((brand) => brand.id === styleOperation.brandId ? { ...brand, coverStylePrompt: result.result.coverStylePrompt, coverStyleGeneratedAt: new Date().toISOString() } : brand));
+            setStyleOperation(null); setBusy(null);
+            setNotice('Cover style extracted. Refine the wording if needed, then save.');
+          }
+          return;
+        }
+        if (!stopped) timer = setTimeout(() => void poll(), 2000);
+      } catch (cause) {
+        if (!stopped) { setError(cause instanceof Error ? cause.message : 'Cover style analysis failed.'); setBusy(null); setStyleOperation(null); }
+      }
+    };
+    timer = setTimeout(() => void poll(), 0);
+    return () => { stopped = true; controller.abort(); clearTimeout(timer); };
+  }, [styleOperation, editingId, showEditor]);
+
   async function generateCoverStyle() {
-    if (!editingId) {
-      setError('Save the brand before generating the cover style.');
-      return;
-    }
-    if (!editingReferences.length) {
-      setError('Add at least one reference cover before generating the style.');
-      return;
-    }
-    setBusy('style');
-    setError(null);
-    setNotice(null);
+    if (!editingId || !editingReferences.length) { setError('Save the brand and add at least one reference cover first.'); return; }
+    setBusy('style'); setError(null); setNotice(null);
     try {
-      const response = await fetch(`/api/brands/${editingId}/cover-style`, { method: 'POST' });
-      const payload = await response.json() as { coverStylePrompt?: string; error?: string };
-      if (!response.ok || !payload.coverStylePrompt) throw new Error(payload.error || 'Cover style generation failed.');
-      setDraft((current) => ({ ...current, coverStylePrompt: payload.coverStylePrompt || '' }));
-      setStyleGeneratedAt(new Date().toISOString());
-      await loadBrands();
-      setNotice('Cover style extracted. Refine the wording if needed, then save.');
-    } catch (cause) {
-      setError(cause instanceof Error ? cause.message : 'Cover style generation failed.');
-    } finally {
-      setBusy(null);
-    }
+      const response = await mutationFetch(`/api/brands/${editingId}/cover-style`, 'POST', {});
+      const result = await response.json();
+      if (!response.ok) throw new Error(apiErrorMessage(result));
+      setStyleOperation({ id: result.operationId, brandId: editingId });
+      setNotice('Preparing cover style. You can leave this page and return later.');
+    } catch (cause) { setError(cause instanceof Error ? cause.message : 'Cover style could not be queued.'); setBusy(null); }
   }
 
   async function deleteReference() {
@@ -382,7 +415,7 @@ export default function BrandsPage() {
     try {
       const response = await fetch(referenceUrl(editingId, referenceToDelete.id), { method: 'DELETE' });
       const payload = await response.json().catch(() => ({})) as { error?: string };
-      if (!response.ok) throw new Error(payload.error || 'Reference cover could not be removed.');
+      if (!response.ok) throw new Error(apiErrorMessage(payload, 'Reference cover could not be removed.'));
       setEditingReferences((current) => current.filter((reference) => reference.id !== referenceToDelete.id));
       setReferenceToDelete(null);
       await loadBrands();

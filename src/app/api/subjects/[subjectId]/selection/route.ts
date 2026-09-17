@@ -1,15 +1,9 @@
-import { NextResponse } from 'next/server';
+import { z } from 'zod';
+import { apiHandler, readJson } from '@/lib/api';
+import { id } from '@/lib/api-schemas';
 import { setFinalSelection } from '@/lib/selection-service';
-
 export const runtime = 'nodejs';
-
-export async function PUT(request: Request, { params }: { params: Promise<{ subjectId: string }> }) {
-  const { subjectId } = await params;
-  try {
-    const body = await request.json() as { candidateId?: unknown | null };
-    const candidateId = typeof body.candidateId === 'string' ? body.candidateId : null;
-    return NextResponse.json(await setFinalSelection(subjectId, candidateId));
-  } catch (error) {
-    return NextResponse.json({ error: error instanceof Error ? error.message : 'Final selection failed.' }, { status: 400 });
-  }
-}
+export const PUT = apiHandler(async (request, { params }: { params: Promise<{ subjectId: string }> }) => {
+  const input = await readJson(request, z.object({ candidateId: id.nullable() }).strict());
+  return Response.json(await setFinalSelection((await params).subjectId, input.candidateId));
+});

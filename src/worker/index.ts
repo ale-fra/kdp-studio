@@ -4,6 +4,8 @@ import { processQueuedPrompts } from '@/lib/prompt-service';
 import { getOldestPendingSubject, processQueuedAutomaticGenerations, processQueuedCandidatesForSubject } from '@/lib/generation-service';
 import { processQueuedVectorizations } from '@/lib/vectorization-service';
 import { processQueuedCovers } from '@/lib/cover-generation-service';
+import { processQueuedExports } from '@/lib/exporter';
+import { processQueuedStyles } from '@/lib/operation-service';
 import { ensureStorage } from '@/lib/storage';
 import { validateVectorizerConfiguration } from '@/lib/vectorizer';
 
@@ -11,6 +13,8 @@ const sleep = (milliseconds: number) => new Promise((resolve) => setTimeout(reso
 let stopping = false;
 let vectorizationInFlight: Promise<number> | null = null;
 let coverGenerationInFlight: Promise<number> | null = null;
+let exportInFlight: Promise<number> | null = null;
+let styleInFlight: Promise<number> | null = null;
 
 process.on('SIGTERM', () => { stopping = true; });
 process.on('SIGINT', () => { stopping = true; });
@@ -49,6 +53,8 @@ export async function processQueueOnce() {
   // prompt preparation or image generation for the next subject.
   kickVectorizationWork();
   kickCoverGenerationWork();
+  if (!exportInFlight) exportInFlight = processQueuedExports().catch((error) => { console.error('Export processing failed:', error); return 0; }).finally(() => { exportInFlight = null; });
+  if (!styleInFlight) styleInFlight = processQueuedStyles().catch((error) => { console.error('Cover style processing failed:', error); return 0; }).finally(() => { styleInFlight = null; });
 
   // A subject with pending image-generation candidates owns the worker until
   // those image calls and their retries are complete.

@@ -1,15 +1,9 @@
-import { NextResponse } from 'next/server';
+import { apiHandler, idempotent, readJson } from '@/lib/api';
+import { emptySchema } from '@/lib/api-schemas';
 import { retryCoverCandidate } from '@/lib/cover-service';
-
 export const runtime = 'nodejs';
-export const dynamic = 'force-dynamic';
-
-export async function POST(_request: Request, { params }: { params: Promise<{ id: string }> }) {
+export const POST = apiHandler(async (request, { params }: { params: Promise<{ id: string }> }) => {
   const { id } = await params;
-  try {
-    return NextResponse.json(await retryCoverCandidate(id), { status: 201 });
-  } catch (error) {
-    const message = error instanceof Error ? error.message : 'Cover retry failed.';
-    return NextResponse.json({ error: message }, { status: message === 'Cover not found.' ? 404 : 400 });
-  }
-}
+  const input = await readJson(request, emptySchema);
+  return Response.json(await idempotent(request, id + ':cover-retry', input, (tx) => retryCoverCandidate(id, tx)), { status: 202 });
+});

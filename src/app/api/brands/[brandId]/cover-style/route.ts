@@ -1,19 +1,12 @@
-import { NextResponse } from 'next/server';
-import { generateBrandCoverStyle } from '@/lib/cover-service';
-
+import { apiHandler, idempotent, readJson } from '@/lib/api';
+import { emptySchema } from '@/lib/api-schemas';
+import { queueCoverStyle } from '@/lib/operation-service';
+import { prisma } from '@/lib/prisma';
 export const runtime = 'nodejs';
-export const dynamic = 'force-dynamic';
-
-function message(error: unknown) {
-  return error instanceof Error ? error.message : 'Cover style generation failed.';
-}
-
-export async function POST(_request: Request, { params }: { params: Promise<{ brandId: string }> }) {
+export const GET = apiHandler(async (_request, { params }: { params: Promise<{ brandId: string }> }) => Response.json(await prisma.kdpOperation.findFirst({ where: { entityId: (await params).brandId, kind: 'cover_style' }, orderBy: { createdAt: 'desc' }, select: { id: true, status: true, errorMessage: true } })));
+export const POST = apiHandler(async (request, { params }: { params: Promise<{ brandId: string }> }) => {
   const { brandId } = await params;
-  try {
-    return NextResponse.json(await generateBrandCoverStyle(brandId));
-  } catch (error) {
-    const errorMessage = message(error);
-    return NextResponse.json({ error: errorMessage }, { status: errorMessage === 'Brand not found.' ? 404 : 400 });
-  }
-}
+  const input = await readJson(request, emptySchema);
+  const result = await idempotent(request, brandId + ':cover-style', input, (tx) => queueCoverStyle(tx, brandId));
+  return Response.json(result, { status: 202, headers: { Location: result.statusUrl } });
+});

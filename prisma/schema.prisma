@@ -29,6 +29,7 @@ model KdpBook {
   selectedCoverId    String?              @unique
   selectedCover      KdpCoverCandidate?   @relation("BookSelectedCover", fields: [selectedCoverId], references: [id], onDelete: SetNull)
   status             String               @default("active")
+  readVersion        BigInt               @default(0)
   storagePath        String
   createdAt          DateTime             @default(now())
   updatedAt          DateTime             @updatedAt
@@ -124,6 +125,7 @@ model KdpSubject {
   promptLockExpiresAt   DateTime?
   promptWorkerId        String?
   promptError           String?             @db.Text
+  promptOperationId     String?
   currentPromptRevisionId String?
   currentPromptRevision KdpPromptRevision? @relation("CurrentSubjectPrompt", fields: [currentPromptRevisionId], references: [id], onDelete: SetNull)
   promptRevisions      KdpPromptRevision[] @relation("SubjectPromptRevisions")
@@ -136,6 +138,8 @@ model KdpSubject {
 
   @@unique([bookId, position])
   @@index([bookId, status, position])
+  @@index([bookId, updatedAt, id])
+  @@index([promptOperationId])
   @@schema("kdp_image_studio")
 }
 
@@ -200,6 +204,7 @@ model KdpGenerationBatch {
   candidates        KdpCandidate[]
 
   @@index([bookId, createdAt])
+  @@index([bookId, createdAt, id])
   @@index([status, createdAt])
   @@schema("kdp_image_studio")
 }
@@ -269,6 +274,7 @@ model KdpCandidate {
 
   @@unique([batchSubjectId, model, variantNumber])
   @@index([subjectId, createdAt])
+  @@index([subjectId, createdAt, id])
   @@index([batchId, status, availableAt])
   @@index([status, vectorizationAvailableAt])
   @@schema("kdp_image_studio")
@@ -362,6 +368,7 @@ model KdpCoverCandidate {
   selectedForBooks   KdpBook[]         @relation("BookSelectedCover")
 
   @@index([bookId, createdAt])
+  @@index([bookId, createdAt, id])
   @@index([status, availableAt])
   @@index([sourceCandidateId])
   @@schema("kdp_image_studio")
@@ -404,11 +411,48 @@ model KdpExport {
   includedCount  Int
   missingCount   Int
   bytes          Int
+  snapshot       Json?
+  errorMessage   String?         @db.Text
+  leaseToken     String?
+  leaseExpiresAt DateTime?
+  availableAt    DateTime        @default(now())
+  updatedAt      DateTime        @default(now()) @updatedAt
   createdAt      DateTime        @default(now())
   items          KdpExportItem[]
 
   @@unique([bookId, version])
   @@index([bookId, createdAt])
+  @@index([bookId, createdAt, id])
+  @@index([status, availableAt])
+  @@schema("kdp_image_studio")
+}
+
+model KdpApiRequest {
+  scope       String
+  key         String
+  fingerprint String
+  response    Json
+  createdAt   DateTime @default(now())
+
+  @@id([scope, key])
+  @@schema("kdp_image_studio")
+}
+
+model KdpOperation {
+  id             String    @id @default(uuid())
+  kind           String
+  entityId       String
+  status         String    @default("queued")
+  input          Json
+  result         Json?
+  errorMessage   String?   @db.Text
+  leaseToken     String?
+  leaseExpiresAt DateTime?
+  createdAt      DateTime  @default(now())
+  updatedAt      DateTime  @updatedAt
+
+  @@index([kind, status, createdAt])
+  @@index([entityId, createdAt])
   @@schema("kdp_image_studio")
 }
 

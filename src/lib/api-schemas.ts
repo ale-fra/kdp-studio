@@ -1,0 +1,24 @@
+import { z } from 'zod';
+
+export const id = z.string().min(1).max(160);
+const text = z.string().max(200_000);
+const shortText = z.string().max(10_000);
+export const variantCount = z.number().int().min(1).max(5);
+export const sourceFormat = z.enum(['csv', 'text', 'numbered', 'combined', 'editorial_order', 'llm']);
+export const subject = z.object({ position: z.number().int().positive().optional(), rawSubject: shortText.trim().min(1), constraints: shortText.optional(), variantNotes: shortText.optional() }).strict();
+const warning = z.object({ code: z.string(), message: shortText, position: z.number().optional() }).strict();
+export const importSchema = z.object({ sourceText: text.trim().min(1), sourceFormat, detectedDirections: shortText.optional(), subjects: z.array(subject).min(1), warnings: z.array(warning).optional(), errors: z.array(warning).max(0).optional(), mode: z.enum(['append', 'review']).default('append') }).strict();
+export const bookFields = z.object({ title: z.string().trim().min(1).max(500), audience: shortText.optional(), brandId: id.nullable().optional(), brandOverride: shortText.nullable().optional(), defaultVariantCount: variantCount.optional(), imageModels: z.array(z.enum(['gpt-image-2', 'gpt-image-2.5-flare'])).min(1).max(2).optional(), outputProfile: z.enum(['clean_line_art']).optional() }).strict();
+export const bookImportSchema = importSchema.omit({ mode: true }).extend({ ...bookFields.shape, globalDirections: shortText.optional() }).strict();
+export const previewSchema = z.object({ sourceText: text.trim().min(1), inputFormat: z.enum(['auto', ...sourceFormat.options]).default('auto') }).strict();
+export const targets = z.object({ scope: z.enum(['all', 'selected', 'missing', 'attention']), subjectIds: z.array(id).min(1).optional() }).refine((value) => value.scope === 'selected' ? Boolean(value.subjectIds?.length) : value.subjectIds === undefined, 'Only selected scope accepts subjectIds, and it requires at least one.');
+export const prepareSchema = z.object({ target: targets, variantCount: variantCount.optional() }).strict();
+export const batchSchema = prepareSchema.extend({ name: z.string().trim().min(1).max(200).optional(), quality: z.enum(['low', 'medium', 'high', 'auto']).optional() }).strict();
+export const approveSchema = z.object({ revisions: z.array(z.object({ subjectId: id, revisionId: id }).strict()).min(1) }).strict();
+export const exportSchema = z.object({ profile: z.enum(['clean_line_art']).default('clean_line_art'), exportMode: z.enum(['finals', 'all']).default('finals'), pageSize: z.object({ width: z.number().positive(), height: z.number().positive(), unit: z.enum(['px', 'in', 'mm', 'cm']) }).strict().optional() }).strict();
+export const emptySchema = z.object({}).strict();
+export const coverSchema = z.object({ coverBrief: shortText.nullable().optional() }).strict();
+export const improveSchema = z.object({ prompt: z.string().trim().min(1).max(20_000), imageModels: z.array(z.enum(['gpt-image-2', 'gpt-image-2.5-flare'])).min(1).max(2).optional() }).strict();
+const measurement = z.union([z.number(), z.string().max(30)]).nullable().optional();
+const unit = z.enum(['in', 'cm', 'mm', 'px']).nullable().optional();
+export const brandSchema = z.object({ name: z.string().trim().min(1).max(500), description: shortText.nullable().optional(), artDirectorPrompt: text.trim().min(1), coverWidth: measurement, coverHeight: measurement, coverUnit: unit, safeMarginTop: measurement, safeMarginRight: measurement, safeMarginBottom: measurement, safeMarginLeft: measurement, safeMarginUnit: unit, coverStylePrompt: text.nullable().optional() }).strict();

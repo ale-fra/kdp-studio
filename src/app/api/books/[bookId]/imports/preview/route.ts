@@ -1,17 +1,11 @@
-import { NextResponse } from 'next/server';
+import { apiHandler, readJson, activeBook } from '@/lib/api';
+import { previewSchema } from '@/lib/api-schemas';
 import { previewBookImport } from '@/lib/book-service';
-
+import { prisma } from '@/lib/prisma';
 export const runtime = 'nodejs';
-
-export async function POST(request: Request, { params }: { params: Promise<{ bookId: string }> }) {
+export const POST = apiHandler(async (request, { params }: { params: Promise<{ bookId: string }> }) => {
   const { bookId } = await params;
-  try {
-    const body = await request.json() as Record<string, unknown>;
-    const sourceText = typeof body.sourceText === 'string' ? body.sourceText : '';
-    const inputFormat = typeof body.inputFormat === 'string' ? body.inputFormat : 'auto';
-    const parsed = await previewBookImport(bookId, sourceText, inputFormat);
-    return NextResponse.json({ bookId, ...parsed });
-  } catch (error) {
-    return NextResponse.json({ error: error instanceof Error ? error.message : 'Import preview failed.' }, { status: 400 });
-  }
-}
+  await activeBook(prisma, bookId);
+  const input = await readJson(request, previewSchema);
+  return Response.json(await previewBookImport(bookId, input.sourceText, input.inputFormat));
+});

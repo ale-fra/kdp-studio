@@ -1,15 +1,10 @@
-import { NextResponse } from 'next/server';
+import { apiHandler, idempotent, readJson } from '@/lib/api';
+import { improveSchema } from '@/lib/api-schemas';
 import { generateMoreFromCandidate } from '@/lib/generate-more-service';
-
 export const runtime = 'nodejs';
-
-export async function POST(request: Request, { params }: { params: Promise<{ candidateId: string }> }) {
+export const POST = apiHandler(async (request, { params }: { params: Promise<{ candidateId: string }> }) => {
   const { candidateId } = await params;
-  try {
-    const body = await request.json().catch(() => ({})) as { prompt?: unknown; imageModels?: unknown };
-    if (typeof body.prompt !== 'string') throw new Error('A revised prompt is required before generating the image.');
-    return NextResponse.json(await generateMoreFromCandidate(candidateId, body.prompt, body.imageModels), { status: 201 });
-  } catch (error) {
-    return NextResponse.json({ error: error instanceof Error ? error.message : 'Image improvement failed.' }, { status: 400 });
-  }
-}
+  const input = await readJson(request, improveSchema);
+  const result = await idempotent(request, candidateId + ':improve', input, (tx) => generateMoreFromCandidate(candidateId, input.prompt, input.imageModels, tx));
+  return Response.json(result, { status: 201, headers: { Location: '/api/batches/' + result.batchId } });
+});

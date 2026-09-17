@@ -1,16 +1,12 @@
-import { NextResponse } from 'next/server';
+import { z } from 'zod';
+import { apiHandler, readJson, activeBook } from '@/lib/api';
+import { prisma } from '@/lib/prisma';
+import { id } from '@/lib/api-schemas';
 import { setCoverSources } from '@/lib/cover-service';
-
 export const runtime = 'nodejs';
-export const dynamic = 'force-dynamic';
-
-export async function PUT(request: Request, { params }: { params: Promise<{ bookId: string }> }) {
+export const PUT = apiHandler(async (request, { params }: { params: Promise<{ bookId: string }> }) => {
   const { bookId } = await params;
-  try {
-    const body = await request.json() as { candidateIds?: unknown };
-    return NextResponse.json(await setCoverSources(bookId, body.candidateIds));
-  } catch (error) {
-    const message = error instanceof Error ? error.message : 'Cover source update failed.';
-    return NextResponse.json({ error: message }, { status: message === 'Book not found.' ? 404 : 400 });
-  }
-}
+  const input = await readJson(request, z.object({ candidateIds: z.array(id) }).strict());
+  await activeBook(prisma, bookId);
+  return Response.json(await setCoverSources(bookId, input.candidateIds));
+});

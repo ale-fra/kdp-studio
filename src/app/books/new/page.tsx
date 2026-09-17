@@ -1,5 +1,7 @@
 'use client';
 
+import { apiErrorMessage, mutationFetch } from '@/lib/client-api';
+
 import Link from 'next/link';
 import { ChangeEvent, FormEvent, useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
@@ -57,7 +59,7 @@ export default function NewBookPage() {
       }).catch((cause) => setError(cause instanceof Error ? cause.message : 'Image models could not be loaded.'));
       void fetch('/api/brands', { cache: 'no-store' }).then(async (response) => {
         const payload = await response.json() as BrandOption[] & { error?: string };
-        if (!response.ok) throw new Error(payload.error || 'Brands could not be loaded.');
+        if (!response.ok) throw new Error(apiErrorMessage(payload, 'Brands could not be loaded.'));
         setBrands(payload);
         setBrandId((current) => current || payload[0]?.id || '');
       }).catch((cause) => setError(cause instanceof Error ? cause.message : 'Brands could not be loaded.'));
@@ -87,7 +89,7 @@ export default function NewBookPage() {
         body: JSON.stringify({ sourceText, inputFormat }),
       });
       const payload = await response.json() as Preview & { error?: string };
-      if (!response.ok) throw new Error(payload.error || 'Source analysis failed.');
+      if (!response.ok) throw new Error(apiErrorMessage(payload, 'Source analysis failed.'));
       setPreview(payload);
       setTitle(payload.detectedTitle || '');
       setGlobalDirections(payload.detectedDirections || '');
@@ -124,10 +126,7 @@ export default function NewBookPage() {
     setBusy('create');
     setError(null);
     try {
-      const response = await fetch('/api/books/from-import', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
+      const response = await mutationFetch('/api/books/from-import', 'POST', {
           title,
           audience,
           globalDirections,
@@ -141,10 +140,9 @@ export default function NewBookPage() {
           subjects: preview.subjects,
           warnings: preview.warnings,
           errors: preview.errors,
-        }),
       });
       const payload = await response.json() as { book?: { id: string }; error?: string };
-      if (!response.ok || !payload.book?.id) throw new Error(payload.error || 'Book could not be created.');
+      if (!response.ok || !payload.book?.id) throw new Error(apiErrorMessage(payload, 'Book could not be created.'));
       router.push(`/books/${payload.book.id}`);
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : 'Book could not be created.');
@@ -164,7 +162,7 @@ export default function NewBookPage() {
         body: JSON.stringify({ title: emptyTitle, audience, brandId: brandId || null, brandOverride: brandOverride.trim() || null, defaultVariantCount: variants, imageModels: imageModels.length ? imageModels : undefined }),
       });
       const payload = await response.json() as { id?: string; error?: string };
-      if (!response.ok || !payload.id) throw new Error(payload.error || 'Book could not be created.');
+      if (!response.ok || !payload.id) throw new Error(apiErrorMessage(payload, 'Book could not be created.'));
       router.push(`/books/${payload.id}`);
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : 'Book could not be created.');

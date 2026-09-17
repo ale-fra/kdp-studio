@@ -1,4 +1,4 @@
-import { NextResponse } from 'next/server';
+import { apiHandler, ApiError } from '@/lib/api';
 import { prisma } from '@/lib/prisma';
 import { readStorageObject } from '@/lib/storage';
 import { coverDownloadFilename } from '@/lib/cover-service';
@@ -6,7 +6,7 @@ import { coverDownloadFilename } from '@/lib/cover-service';
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
-export async function GET(_request: Request, { params }: { params: Promise<{ id: string }> }) {
+export const GET = apiHandler(async (_request: Request, { params }: { params: Promise<{ id: string }> }) => {
   const { id } = await params;
   const cover = await prisma.kdpCoverCandidate.findUnique({
     where: { id },
@@ -18,8 +18,8 @@ export async function GET(_request: Request, { params }: { params: Promise<{ id:
       book: { select: { title: true, selectedCoverId: true } },
     },
   });
-  if (!cover) return NextResponse.json({ error: 'Cover not found.' }, { status: 404 });
-  if (!cover.outputPath || cover.status !== 'succeeded') return NextResponse.json({ error: 'Image is not available.' }, { status: 404 });
+  if (!cover) throw new ApiError(404, 'RESOURCE_NOT_FOUND', 'Cover not found.');
+  if (!cover.outputPath || cover.status !== 'succeeded') throw new ApiError(404, 'RESOURCE_NOT_FOUND', 'Image is not available.');
   try {
     const object = await readStorageObject(cover.outputPath);
     const filename = coverDownloadFilename({
@@ -32,10 +32,10 @@ export async function GET(_request: Request, { params }: { params: Promise<{ id:
         'Content-Type': cover.contentType || object.contentType || 'image/png',
         'Content-Length': String(object.buffer.length),
         'Content-Disposition': `attachment; filename="${filename}"`,
-        'Cache-Control': 'no-store',
+        'Cache-Control': 'private, no-cache',
       },
     });
   } catch {
-    return NextResponse.json({ error: 'Image object is missing.' }, { status: 404 });
+    throw new ApiError(404, 'RESOURCE_NOT_FOUND', 'Image object is missing.');
   }
-}
+});

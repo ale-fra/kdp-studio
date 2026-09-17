@@ -1,4 +1,5 @@
-import sharp from 'sharp';
+import { randomUUID } from 'node:crypto';
+import { ApiError, activeBook, transaction, jsonValue, type Database } from './api';
 import { zipSync } from 'fflate';
 import { prisma } from './prisma';
 import { KDP_HEIGHT, KDP_WIDTH } from './config';
@@ -132,10 +133,12 @@ export function buildExportArchivePath(fileName: string) {
   return buildSvgArchivePath(fileName);
 }
 
-export async function createBookExport(bookId: string, profile = 'clean_line_art', requestedExportMode: unknown = 'finals', requestedPageSize: unknown = undefined) {
+export async function queueBookExport(bookId: string, profile = 'clean_line_art', requestedExportMode: unknown = 'finals', requestedPageSize: unknown = undefined, db: Database = prisma) {
+  return transaction(db, async (db) => {
+  await activeBook(db, bookId, true);
   const exportMode = normalizeExportMode(requestedExportMode);
   const pageSize: ResolvedExportSize = resolveExportSize(requestedPageSize);
-  const book = await prisma.kdpBook.findUnique({
+  const book = await db.kdpBook.findUnique({
     where: { id: bookId },
     include: {
       brand: { select: { id: true, name: true, artDirectorPrompt: true } },
@@ -153,23 +156,19 @@ export async function createBookExport(bookId: string, profile = 'clean_line_art
   if (book.status !== 'active') throw new Error('This book is not available for export.');
 
   const missing = book.subjects.filter((subject) => getExportableCandidates(subject, exportMode).length === 0);
-  const entries: Array<{ svgBytes: Buffer; pageBytes: Buffer; manifest: ManifestEntry; subjectId: string; candidateId: string }> = [];
+  const entries: ExportSnapshot['entries'] = [];
   let sequence = 0;
 
   for (const subject of book.subjects) {
     for (const candidate of getExportableCandidates(subject, exportMode)) {
       if (!candidate.normalizedPath) continue;
       sequence += 1;
-      const svgBytes = await readStorageFile(candidate.normalizedPath);
-      const metadata = await sharp(svgBytes).metadata();
       const fileName = buildExportFileName(sequence, subject, candidate, exportMode);
       const pageFileName = buildPageFileName(fileName);
       const svgPath = buildSvgArchivePath(fileName);
       const pagePath = buildPageArchivePath(fileName);
-      const pageBytes = await composeCanvaPage(svgBytes, pageSize);
       entries.push({
-        svgBytes,
-        pageBytes,
+        assetKey: candidate.normalizedPath,
         subjectId: subject.id,
         candidateId: candidate.id,
         manifest: {
@@ -191,8 +190,8 @@ export async function createBookExport(bookId: string, profile = 'clean_line_art
           exportMode,
           isFinal: subject.finalSelection?.candidateId === candidate.id,
           prompt: candidate.promptUsed,
-          width: metadata.width || candidate.width || KDP_WIDTH,
-          height: metadata.height || candidate.height || KDP_HEIGHT,
+          width: candidate.width || KDP_WIDTH,
+          height: candidate.height || KDP_HEIGHT,
         },
       });
     }
@@ -203,11 +202,9 @@ export async function createBookExport(bookId: string, profile = 'clean_line_art
       : 'Choose at least one final image before exporting.');
   }
 
-  const latest = await prisma.kdpExport.findFirst({ where: { bookId }, orderBy: { version: 'desc' }, select: { version: true } });
+  const latest = await db.kdpExport.findFirst({ where: { bookId }, orderBy: { version: 'desc' }, select: { version: true } });
   const version = (latest?.version || 0) + 1;
-  const root = safeDownloadName(book.title, 'book');
   const pdfFileName = buildPdfFileName(book.title, version);
-  const pdfBytes = await bindCanvaPagesToPdf(entries.map((entry) => entry.pageBytes), pageSize);
   const missingSubjects = missing.map((subject) => ({
     position: subject.position,
     subject: subject.rawSubject,
@@ -283,32 +280,67 @@ export async function createBookExport(bookId: string, profile = 'clean_line_art
     },
   };
 
-  const archiveEntries = buildExportArchiveEntries(entries.map((entry) => ({
-    svgPath: entry.manifest.svgPath,
-    pagePath: entry.manifest.pagePath,
-    svgBytes: entry.svgBytes,
-    pageBytes: entry.pageBytes,
-  })));
-  archiveEntries[buildPdfArchivePath(pdfFileName)] = pdfBytes;
-  const archive = Buffer.from(zipSync(archiveEntries, { level: 6 }));
-  const archivePath = joinStorageKey(exportStoragePath(bookId), `${root}-v${version}.zip`);
-  try {
-    await writeStorageFile(archivePath, archive, 'application/zip');
-    const currentBook = await prisma.kdpBook.findUnique({ where: { id: bookId }, select: { status: true } });
-    if (!currentBook || currentBook.status !== 'active') throw new Error('Book deletion started before the export could be saved.');
+  const record = await db.kdpExport.create({
+    data: { bookId, version, status: 'queued', exportMode, profile, archivePath: '', manifest: jsonValue(manifest), snapshot: jsonValue({ entries, pageSize, pdfFileName }), includedCount: entries.length, missingCount: missing.length, bytes: 0 },
+  });
+  await db.kdpExportItem.createMany({ data: entries.map((entry) => ({ exportId: record.id, subjectId: entry.subjectId, candidateId: entry.candidateId, position: entry.manifest.position, subjectName: entry.manifest.subject, slug: entry.manifest.slug, fileName: entry.manifest.fileName, prompt: entry.manifest.prompt, width: entry.manifest.width, height: entry.manifest.height })) });
+  await db.kdpBook.update({ where: { id: bookId }, data: { lastActivityAt: new Date() } });
+  return { id: record.id, version, status: 'queued', exportMode, includedCount: entries.length, missingCount: missing.length, statusUrl: `/api/exports/${record.id}` };
+  });
+}
 
-    const record = await prisma.$transaction(async (tx) => {
-      const created = await tx.kdpExport.create({
-        data: { bookId, version, status: 'completed', exportMode, profile, archivePath, manifest, includedCount: entries.length, missingCount: missing.length, bytes: archive.length },
-      });
-      await tx.kdpExportItem.createMany({ data: entries.map((entry) => ({ exportId: created.id, subjectId: entry.subjectId, candidateId: entry.candidateId, position: entry.manifest.position, subjectName: entry.manifest.subject, slug: entry.manifest.slug, fileName: entry.manifest.fileName, prompt: entry.manifest.prompt, width: entry.manifest.width, height: entry.manifest.height })) });
-      await tx.kdpBook.update({ where: { id: bookId }, data: { lastActivityAt: new Date() } });
-      return created;
+type ExportSnapshot = {
+  entries: Array<{ assetKey: string; manifest: ManifestEntry; subjectId: string; candidateId: string }>;
+  pageSize: ResolvedExportSize;
+  pdfFileName: string;
+};
+
+export async function processQueuedExports(bookId?: string) {
+  const now = new Date();
+  const eligible = { ...(bookId ? { bookId } : {}), book: { status: 'active' }, OR: [{ status: 'queued', availableAt: { lte: now } }, { status: 'running', leaseExpiresAt: { lt: now } }] };
+  const record = await prisma.kdpExport.findFirst({ where: eligible, orderBy: { createdAt: 'asc' } });
+  if (!record) return 0;
+  const leaseToken = randomUUID();
+  const lease = () => new Date(Date.now() + 5 * 60_000);
+  const claimed = await prisma.kdpExport.updateMany({ where: { id: record.id, ...eligible }, data: { status: 'running', leaseToken, leaseExpiresAt: lease(), errorMessage: null } });
+  if (!claimed.count) return 0;
+  const heartbeat = setInterval(() => { void prisma.kdpExport.updateMany({ where: { id: record.id, leaseToken }, data: { leaseExpiresAt: lease() } }).catch(() => undefined); }, 30_000);
+  const archivePath = joinStorageKey(exportStoragePath(record.bookId), `${record.id}/${leaseToken}.zip`);
+  let retained = false;
+  try {
+    if (!record.snapshot) throw new Error('Export snapshot is missing.');
+    const snapshot = record.snapshot as unknown as ExportSnapshot;
+    const entries: ExportArchiveEntry[] = [];
+    for (const entry of snapshot.entries) {
+      const svgBytes = await readStorageFile(entry.assetKey);
+      const pageBytes = await composeCanvaPage(svgBytes, snapshot.pageSize);
+      entries.push({ svgPath: entry.manifest.svgPath, pagePath: entry.manifest.pagePath, svgBytes, pageBytes });
+    }
+    const archiveEntries = buildExportArchiveEntries(entries);
+    archiveEntries[buildPdfArchivePath(snapshot.pdfFileName)] = await bindCanvaPagesToPdf(entries.map((entry) => Buffer.from(entry.pageBytes)), snapshot.pageSize);
+    const archive = Buffer.from(zipSync(archiveEntries, { level: 6 }));
+    await writeStorageFile(archivePath, archive, 'application/zip');
+    retained = await prisma.$transaction(async (tx) => {
+      await activeBook(tx, record.bookId, true);
+      const saved = await tx.kdpExport.updateMany({ where: { id: record.id, status: 'running', leaseToken }, data: { status: 'completed', archivePath, bytes: archive.byteLength, leaseToken: null, leaseExpiresAt: null } });
+      if (saved.count) await tx.kdpBook.update({ where: { id: record.bookId }, data: { lastActivityAt: new Date() } });
+      return saved.count === 1;
     });
-    return record;
   } catch (error) {
-    const currentBook = await prisma.kdpBook.findUnique({ where: { id: bookId }, select: { status: true } }).catch(() => null);
-    if (!currentBook || currentBook.status !== 'active') await removeStorageObject(archivePath).catch(() => undefined);
-    throw error;
+    await prisma.kdpExport.updateMany({ where: { id: record.id, leaseToken }, data: { status: 'failed', errorMessage: error instanceof Error ? error.message : 'Export could not be prepared.', leaseToken: null, leaseExpiresAt: null } });
+  } finally {
+    clearInterval(heartbeat);
+    if (!retained) await removeStorageObject(archivePath).catch(() => undefined);
   }
+  return 1;
+}
+
+export async function retryExport(exportId: string, db: Database) {
+  const record = await db.kdpExport.findUnique({ where: { id: exportId }, select: { bookId: true, snapshot: true } });
+  if (!record) throw new ApiError(404, 'EXPORT_NOT_FOUND', 'Export not found.');
+  await activeBook(db, record.bookId, true);
+  if (!record.snapshot) throw new ApiError(409, 'SNAPSHOT_MISSING', 'This export has no recoverable snapshot.');
+  const updated = await db.kdpExport.updateMany({ where: { id: exportId, status: 'failed' }, data: { status: 'queued', errorMessage: null, availableAt: new Date(), leaseToken: null, leaseExpiresAt: null } });
+  if (!updated.count) throw new ApiError(409, 'EXPORT_NOT_FAILED', 'Only failed exports can be retried.');
+  return { id: exportId, status: 'queued', statusUrl: `/api/exports/${exportId}` };
 }

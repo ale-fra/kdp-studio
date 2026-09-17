@@ -1,10 +1,10 @@
-import { NextResponse } from 'next/server';
+import { apiHandler, idempotent, readJson } from '@/lib/api';
+import { emptySchema } from '@/lib/api-schemas';
 import { retryCandidate } from '@/lib/generation-service';
-
 export const runtime = 'nodejs';
-
-export async function POST(_request: Request, { params }: { params: Promise<{ candidateId: string }> }) {
+export const POST = apiHandler(async (request, { params }: { params: Promise<{ candidateId: string }> }) => {
   const { candidateId } = await params;
-  try { return NextResponse.json(await retryCandidate(candidateId), { status: 201 }); }
-  catch (error) { return NextResponse.json({ error: error instanceof Error ? error.message : 'Candidate retry failed.' }, { status: 400 }); }
-}
+  const input = await readJson(request, emptySchema);
+  const result = await idempotent(request, candidateId + ':retry', input, (tx) => retryCandidate(candidateId, tx));
+  return Response.json(result, { status: 201, headers: { Location: '/api/candidates/' + result.candidateId } });
+});

@@ -1,4 +1,5 @@
 import { prisma } from './prisma';
+import { ApiError, activeBook as requireActiveBook, transaction, type Database } from './api';
 import { createAiProvider } from './ai/openai-oauth';
 import { parseImageModels } from './image-models';
 import { buildBookContextReference, buildPromptSourceDirections, resolveCandidatePrompt, stripBrandOutputInstructions } from './prompt-builder';
@@ -170,12 +171,12 @@ export async function chatForGenerateMore(candidateId: string, rawMessages: unkn
   return { reply, prompt: truncate(prompt, MAX_PROMPT_LENGTH), ready };
 }
 
-export async function generateMoreFromCandidate(candidateId: string, prompt: string, requestedModels?: unknown) {
+export async function generateMoreFromCandidate(candidateId: string, prompt: string, requestedModels?: unknown, db: Database = prisma) {
   const cleanPrompt = prompt.trim();
   if (!cleanPrompt) throw new Error('A revised prompt is required before generating the image.');
   if (cleanPrompt.length > MAX_PROMPT_LENGTH) throw new Error('The revised prompt is too long.');
 
-  const candidate = await prisma.kdpCandidate.findUnique({
+  const candidate = await db.kdpCandidate.findUnique({
     where: { id: candidateId },
     include: {
       batch: true,
@@ -202,6 +203,8 @@ export async function generateMoreFromCandidate(candidateId: string, prompt: str
   if (candidate.status !== 'succeeded') throw new Error('Improve image is available after an image has completed.');
   if (candidate.subject.book.status !== 'active') throw new Error('This book is not available for new image generation.');
 
+  await requireActiveBook(db, candidate.subject.bookId, true);
+  if (['prompt_queued', 'prompt_running', 'generation_queued', 'generation_claimed'].includes(candidate.subject.status)) throw new ApiError(409, 'PROMPT_IN_PROGRESS', 'Wait for this subject to finish preparing before improving its prompt.');
   const quality = candidate.batch.quality || process.env.OPENAI_OAUTH_IMAGE_QUALITY || 'low';
   const sourceModel = candidate.model || candidate.batch.model;
   const fallbackProvider = sourceModel ? null : createAiProvider({ quality });
@@ -222,7 +225,7 @@ export async function generateMoreFromCandidate(candidateId: string, prompt: str
   };
   const sourceDirections = buildPromptSourceDirections(promptContext);
 
-  return prisma.$transaction(async (tx) => {
+  return transaction(db, async (tx) => {
     const activeBook = await tx.kdpBook.findUnique({ where: { id: candidate.subject.bookId }, select: { status: true } });
     if (!activeBook || activeBook.status !== 'active') throw new Error('This book is not available for new image generation.');
 

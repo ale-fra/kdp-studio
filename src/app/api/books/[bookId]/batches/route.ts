@@ -1,24 +1,12 @@
-import { NextResponse } from 'next/server';
+import { apiHandler, idempotent, readJson } from '@/lib/api';
+import { batchSchema } from '@/lib/api-schemas';
+import { getBatches, resolveTargets } from '@/lib/book-queries';
 import { createGenerationBatch } from '@/lib/generation-service';
-import { prisma } from '@/lib/prisma';
-
 export const runtime = 'nodejs';
-export const dynamic = 'force-dynamic';
-
-export async function GET(_request: Request, { params }: { params: Promise<{ bookId: string }> }) {
+export const GET = apiHandler(async (request, { params }: { params: Promise<{ bookId: string }> }) => Response.json(await getBatches((await params).bookId, new URL(request.url))));
+export const POST = apiHandler(async (request, { params }: { params: Promise<{ bookId: string }> }) => {
   const { bookId } = await params;
-  const batches = await prisma.kdpGenerationBatch.findMany({ where: { bookId }, orderBy: { createdAt: 'desc' }, take: 50, include: { subjects: { select: { id: true, subjectId: true, status: true, completedCount: true, failedCount: true } } } });
-  return NextResponse.json(batches);
-}
-
-export async function POST(request: Request, { params }: { params: Promise<{ bookId: string }> }) {
-  const { bookId } = await params;
-  try {
-    const body = await request.json().catch(() => ({})) as { subjectIds?: unknown; variantCount?: unknown; name?: unknown; quality?: unknown };
-    const subjectIds = Array.isArray(body.subjectIds) ? body.subjectIds.filter((id): id is string => typeof id === 'string') : undefined;
-    const batch = await createGenerationBatch(bookId, { subjectIds, variantCount: typeof body.variantCount === 'number' ? body.variantCount : undefined, name: typeof body.name === 'string' ? body.name : undefined, quality: typeof body.quality === 'string' ? body.quality : undefined });
-    return NextResponse.json(batch, { status: 201 });
-  } catch (error) {
-    return NextResponse.json({ error: error instanceof Error ? error.message : 'Generation batch could not be created.' }, { status: 400 });
-  }
-}
+  const input = await readJson(request, batchSchema);
+  const batch = await idempotent(request, bookId + ':batch', input, async (tx) => createGenerationBatch(bookId, { ...input, subjectIds: await resolveTargets(tx, bookId, input.target) }, tx));
+  return Response.json(batch, { status: 201, headers: { Location: '/api/batches/' + batch.id } });
+});

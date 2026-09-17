@@ -1,16 +1,11 @@
-import { NextResponse } from 'next/server';
-import { queuePromptPreparation } from '@/lib/prompt-service';
-
+import { apiHandler, idempotent, readJson } from '@/lib/api';
+import { prepareSchema } from '@/lib/api-schemas';
+import { resolveTargets } from '@/lib/book-queries';
+import { queuePromptOperation } from '@/lib/operation-service';
 export const runtime = 'nodejs';
-
-export async function POST(request: Request, { params }: { params: Promise<{ bookId: string }> }) {
+export const POST = apiHandler(async (request, { params }: { params: Promise<{ bookId: string }> }) => {
   const { bookId } = await params;
-  try {
-    const body = await request.json().catch(() => ({})) as { subjectIds?: unknown; variantCount?: unknown };
-    const subjectIds = Array.isArray(body.subjectIds) ? body.subjectIds.filter((id): id is string => typeof id === 'string') : undefined;
-    const result = await queuePromptPreparation(bookId, subjectIds, typeof body.variantCount === 'number' ? body.variantCount : undefined);
-    return NextResponse.json(result, { status: 202 });
-  } catch (error) {
-    return NextResponse.json({ error: error instanceof Error ? error.message : 'Prompt preparation could not be queued.' }, { status: 400 });
-  }
-}
+  const input = await readJson(request, prepareSchema);
+  const operation = await idempotent(request, bookId + ':prepare', input, async (tx) => queuePromptOperation(tx, bookId, await resolveTargets(tx, bookId, input.target), input.variantCount));
+  return Response.json(operation, { status: 202, headers: { Location: operation.statusUrl } });
+});

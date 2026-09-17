@@ -1,9 +1,9 @@
 import sharp from 'sharp';
 import { prisma } from './prisma';
+import { activeBook, transaction, type Database } from './api';
 import { createAiProvider } from './ai/openai-oauth';
 import { Prisma } from '@prisma/client';
 import { buildCoverPromptContext, buildDeterministicCoverPrompt, type CoverPromptInput, type CoverReferenceImage } from './cover-prompt';
-import { getBrand } from './brand-service';
 import { readStorageObject } from './storage';
 import { candidateImageUrl } from './candidate-image';
 import { resolveBookImageModels, slugify } from './config';
@@ -111,7 +111,7 @@ async function loadReferenceImage(reference: {
   }
 }
 
-export async function generateBrandCoverStyle(brandId: string) {
+export async function analyzeBrandCoverStyle(brandId: string) {
   const brand = await prisma.kdpBrand.findUnique({ where: { id: brandId }, select: brandForStyleSelect });
   if (!brand) throw new Error('Brand not found.');
   if (!brand.references.length) throw new Error('Add at least one reference cover before generating the cover style.');
@@ -124,15 +124,7 @@ export async function generateBrandCoverStyle(brandId: string) {
   })).trim();
   if (!stylePrompt) throw new Error('Cover style analysis returned an empty style.');
 
-  await prisma.kdpBrand.update({
-    where: { id: brand.id },
-    data: { coverStylePrompt: stylePrompt, coverStyleGeneratedAt: new Date() },
-  });
-
-  return {
-    brand: await getBrand(brand.id),
-    coverStylePrompt: stylePrompt,
-  };
+  return stylePrompt;
 }
 
 export type GenerateBookCoverPromptInput = {
@@ -268,8 +260,10 @@ export async function setCoverSources(bookId: string, candidateIds: unknown) {
   return { coverSourceCandidateIds };
 }
 
-export async function queueCoverGeneration(bookId: string, input: { coverBrief?: string | null }) {
-  const book = await prisma.kdpBook.findUnique({
+export async function queueCoverGeneration(bookId: string, input: { coverBrief?: string | null }, db: Database = prisma) {
+  return transaction(db, async (db) => {
+  await activeBook(db, bookId, true);
+  const book = await db.kdpBook.findUnique({
     where: { id: bookId },
     select: {
       id: true,
@@ -300,7 +294,7 @@ export async function queueCoverGeneration(bookId: string, input: { coverBrief?:
   if (!book.brand.coverStylePrompt?.trim()) throw new Error('Generate the Brand cover style from its reference covers first.');
   if (!book.coverSourceCandidateIds.length) throw new Error('Select at least one ready image on Review before generating covers.');
 
-  const sources = await prisma.kdpCandidate.findMany({
+  const sources = await db.kdpCandidate.findMany({
     where: { id: { in: book.coverSourceCandidateIds }, subject: { bookId } },
     select: {
       id: true,
@@ -343,7 +337,7 @@ export async function queueCoverGeneration(bookId: string, input: { coverBrief?:
       normalizedPath: source.normalizedPath,
       subjectBookId: source.subject.bookId,
     }, bookId);
-    const created = await prisma.kdpCoverCandidate.create({
+    const created = await db.kdpCoverCandidate.create({
       data: {
         bookId,
         sourceCandidateId: sourceId,
@@ -359,7 +353,7 @@ export async function queueCoverGeneration(bookId: string, input: { coverBrief?:
     coverCandidateIds.push(created.id);
   }
 
-  await prisma.kdpBook.update({
+  await db.kdpBook.update({
     where: { id: bookId },
     data: {
       coverBrief,
@@ -388,6 +382,7 @@ export async function queueCoverGeneration(bookId: string, input: { coverBrief?:
   });
 
   return { coverCandidateIds };
+  });
 }
 
 export async function selectBookCover(bookId: string, coverCandidateId: string | null) {
@@ -408,11 +403,12 @@ export async function selectBookCover(bookId: string, coverCandidateId: string |
   return { selectedCoverId: cover.id };
 }
 
-export async function retryCoverCandidate(coverId: string) {
-  const cover = await prisma.kdpCoverCandidate.findUnique({ where: { id: coverId }, select: { id: true, status: true, promptUsed: true, model: true } });
+export async function retryCoverCandidate(coverId: string, db: Database = prisma) {
+  const cover = await db.kdpCoverCandidate.findUnique({ where: { id: coverId }, select: { id: true, bookId: true, status: true, promptUsed: true, model: true } });
   if (!cover) throw new Error('Cover not found.');
+  await activeBook(db, cover.bookId, true);
   if (cover.status !== 'failed') throw new Error('Only a failed cover can be retried.');
-  await prisma.kdpCoverCandidate.update({
+  await db.kdpCoverCandidate.update({
     where: { id: coverId },
     data: {
       status: 'queued',

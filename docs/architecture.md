@@ -71,8 +71,8 @@ cover references, a human-maintained cover description and structured default
 format/safe-margin values in addition to the existing interior art-direction
 prompt, plus an extracted cover-style prompt generated from the references. A
 Book may select one reusable brand profile and keep a book-specific override.
-The server-side cover workflow first analyzes up to six private reference
-images through multimodal `/chat/completions`. The Book cover page then takes
+The worker first analyzes up to six private reference images through the
+bridge's multimodal Responses endpoint. The Book cover page then takes
 ready interior SVGs selected on Review, rasterizes each drawing, compiles a
 complete prompt from Brand style, title, source subject, optional brief,
 format and margins, and calls `/images/edits`. Canonical cover assets are
@@ -122,6 +122,20 @@ records in a transaction, and then removes both the permanent Book prefix and
 the matching MinIO staging prefix. Workers do not claim work for a book marked
 for deletion, and asset cleanup errors are surfaced instead of being silently
 ignored.
+
+## Bounded book APIs and background operations
+
+Screen-specific reads, cursor limits, request validation, idempotency and
+error contracts are documented in [api-contracts.md](api-contracts.md).
+The browser polls a database-backed book version rather than repeatedly
+loading the full book graph. SQL aggregates compute progress; candidates and
+prompt history are fetched only for the displayed section or opened detail.
+
+The web app creates frozen export snapshots and queues brand-style analysis.
+The worker handles their expensive file/AI work independently of the interior
+subject gate. Renewed leases and attempt tokens protect completion after a
+restart or competing claim. Database triggers invalidate read versions when
+workflow records change, including workers and final-selection edits.
 
 Cover generation is kicked in the same worker loop as SVG conversion and does
 not own the interior subject gate.

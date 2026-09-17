@@ -1,10 +1,13 @@
-import { NextResponse } from 'next/server';
+import { apiHandler, ApiError, activeBook, readJson } from '@/lib/api';
+import { emptySchema } from '@/lib/api-schemas';
+import { prisma } from '@/lib/prisma';
 import { resumeBatch } from '@/lib/generation-service';
-
 export const runtime = 'nodejs';
-
-export async function POST(_request: Request, { params }: { params: Promise<{ batchId: string }> }) {
+export const POST = apiHandler(async (request, { params }: { params: Promise<{ batchId: string }> }) => {
+  await readJson(request, emptySchema);
   const { batchId } = await params;
-  try { return NextResponse.json(await resumeBatch(batchId)); }
-  catch (error) { return NextResponse.json({ error: error instanceof Error ? error.message : 'Batch resume failed.' }, { status: 400 }); }
-}
+  const batch = await prisma.kdpGenerationBatch.findUnique({ where: { id: batchId }, select: { bookId: true } });
+  if (!batch) throw new ApiError(404, 'BATCH_NOT_FOUND', 'Batch not found.');
+  await activeBook(prisma, batch.bookId);
+  return Response.json(await resumeBatch(batchId));
+});

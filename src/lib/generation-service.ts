@@ -1,5 +1,6 @@
 import sharp from 'sharp';
 import { prisma } from './prisma';
+import { ApiError, activeBook, transaction, type Database } from './api';
 import { MAX_AUTO_ATTEMPTS, GENERATION_CONCURRENCY, SVG_TRACE_INPUT_HEIGHT, SVG_TRACE_INPUT_WIDTH, WORKER_ID, clampVariantCount, resolveBookImageModels } from './config';
 import { createAiProvider } from './ai/openai-oauth';
 import { compileVariantPrompt, resolveCandidatePrompt } from './prompt-builder';
@@ -68,8 +69,8 @@ export async function normalizeImageForTracing(buffer: Buffer) {
   return { buffer: normalized.data, width: normalized.info.width, height: normalized.info.height, bytes: normalized.info.size };
 }
 
-export async function createGenerationBatch(bookId: string, input: { subjectIds?: string[]; variantCount?: number; name?: string; quality?: string; claimId?: string }) {
-  const book = await prisma.kdpBook.findUnique({ where: { id: bookId }, select: { id: true, title: true, status: true, defaultVariantCount: true, imageModels: true } });
+export async function createGenerationBatch(bookId: string, input: { subjectIds?: string[]; variantCount?: number; name?: string; quality?: string; claimId?: string }, db: Database = prisma) {
+  const book = await db.kdpBook.findUnique({ where: { id: bookId }, select: { id: true, title: true, status: true, defaultVariantCount: true, imageModels: true } });
   if (!book) throw new Error('Book not found.');
   if (book.status !== 'active') throw new Error('This book is not available for new image generation.');
   const variantCount = clampVariantCount(input.variantCount, book.defaultVariantCount);
@@ -79,17 +80,18 @@ export async function createGenerationBatch(bookId: string, input: { subjectIds?
     ...(input.subjectIds?.length ? { id: { in: input.subjectIds } } : {}),
     ...(input.claimId ? { status: 'generation_claimed', promptWorkerId: input.claimId } : {}),
   };
-  const subjects = await prisma.kdpSubject.findMany({
+  const subjects = await db.kdpSubject.findMany({
     where,
     orderBy: { position: 'asc' },
     include: { currentPromptRevision: { include: { variants: { orderBy: { variantNumber: 'asc' } } } } },
   });
   if (!subjects.length) throw new Error('No subjects were selected.');
+  if (!input.claimId && subjects.some((subject) => ['prompt_queued', 'prompt_running', 'generation_queued', 'generation_claimed'].includes(subject.status))) throw new ApiError(409, 'SUBJECT_IN_PROGRESS', 'Some selected subjects are still preparing their first images. Wait for them to finish.');
   const missingPrompts = subjects.filter((subject) => !subject.currentPromptRevision || subject.currentPromptRevision.status !== 'approved' || subject.currentPromptRevision.variants.length < variantCount);
   if (missingPrompts.length) throw new Error(`Approve a prompt with ${variantCount} variants for: ${missingPrompts.map((subject) => subject.normalizedName).join(', ')}`);
 
   const provider = createAiProvider();
-  const batch = await prisma.$transaction(async (tx) => {
+  const batch = await transaction(db, async (tx) => {
     const created = await tx.kdpGenerationBatch.create({
       data: {
         bookId,
@@ -438,17 +440,18 @@ export async function cancelBatch(batchId: string) {
   return batch;
 }
 
-export async function retryCandidate(candidateId: string) {
-  const original = await prisma.kdpCandidate.findUnique({ where: { id: candidateId }, include: { subject: true, batch: true, promptRevision: { include: { variants: { orderBy: { variantNumber: 'asc' } } } } } });
+export async function retryCandidate(candidateId: string, db: Database = prisma) {
+  const original = await db.kdpCandidate.findUnique({ where: { id: candidateId }, include: { subject: true, batch: true, promptRevision: { include: { variants: { orderBy: { variantNumber: 'asc' } } } } } });
   if (!original) throw new Error('Candidate not found.');
   if (!['failed', 'succeeded'].includes(original.status)) throw new Error('Only failed or completed candidates can be retried.');
+  await activeBook(db, original.subject.bookId, true);
   const provider = createAiProvider({ model: original.model || original.batch.model, quality: original.batch.quality });
-  const batch = await prisma.$transaction(async (tx) => {
+  const batch = await transaction(db, async (tx) => {
     const createdBatch = await tx.kdpGenerationBatch.create({ data: { bookId: original.subject.bookId, name: `Retry · ${original.subject.normalizedName}`, status: 'queued', variantCount: 1, provider: provider.name, model: provider.model, imageModels: provider.model ? [provider.model] : [], quality: original.batch.quality || process.env.OPENAI_OAUTH_IMAGE_QUALITY || 'low', subjectCount: 1, candidateCount: 1 } });
     const batchSubject = await tx.kdpBatchSubject.create({ data: { batchId: createdBatch.id, subjectId: original.subjectId, promptRevisionId: original.promptRevisionId, variantCount: 1 } });
-    await tx.kdpCandidate.create({ data: { subjectId: original.subjectId, batchId: createdBatch.id, batchSubjectId: batchSubject.id, promptRevisionId: original.promptRevisionId, variantNumber: original.variantNumber, promptUsed: resolveCandidatePrompt(original), provider: provider.name, model: provider.model, status: 'queued', availableAt: new Date() } });
+    const candidate = await tx.kdpCandidate.create({ data: { subjectId: original.subjectId, batchId: createdBatch.id, batchSubjectId: batchSubject.id, promptRevisionId: original.promptRevisionId, variantNumber: original.variantNumber, promptUsed: resolveCandidatePrompt(original), provider: provider.name, model: provider.model, status: 'queued', availableAt: new Date() } });
     await tx.kdpSubject.update({ where: { id: original.subjectId }, data: { status: 'generating' } });
-    return createdBatch;
+    return { sourceCandidateId: candidateId, batchId: createdBatch.id, candidateId: candidate.id };
   });
   return batch;
 }

@@ -46,7 +46,7 @@ generation credits. The normal local command exercises the real bridge and
 tracer configured in `.env`. In the real-bridge configuration,
 `OPENAI_OAUTH_REASONING_EFFORT` applies to chat-based prompt work, while
 `OPENAI_OAUTH_IMAGE_QUALITY` applies to the image request itself.
-For real cover-style extraction, the web process reads and normalizes the
+For real cover-style extraction, the worker reads and normalizes the
 private reference objects before sending them inline to the bridge's Responses
 endpoint. No localhost or public application URL needs to be reachable from
 the bridge.
@@ -59,6 +59,49 @@ impose a subject-count limit. If a source uses a less consistent AI-written
 structure, auto-detection marks it for the server-side AI normalizer; the
 resulting rows are explicitly shown as an interpretation and require review
 before import confirmation.
+
+## API regression without persistent test data
+
+After `env -u NODE_OPTIONS npm run db:generate` and
+`env -u NODE_OPTIONS npm run db:deploy`, run the ordinary checks and the
+explicit database regression:
+
+```bash
+env -u NODE_OPTIONS npm test
+env -u NODE_OPTIONS npm run typecheck
+env -u NODE_OPTIONS npm run lint
+env -u NODE_OPTIONS npm run build
+env -u NODE_OPTIONS KDP_API_DB_TEST=1 node --import tsx --test src/lib/api-integration.test.ts
+```
+
+The database regression uses `.env` but runs all fixtures inside a transaction
+that is rolled back. Real workers cannot see or claim them. It uses a mock AI
+provider and in-memory object storage: 53 subjects, 25 candidates for one
+subject, import idempotency/conflicts, cursor traversal, ETag reselection,
+ownership checks, atomic prompt approval, stale edits, prompt/style operations,
+frozen exports, failed packaging and retry. No real AI requests or storage
+writes occur. This test is skipped by the ordinary suite unless opted in.
+
+For browser acceptance, open Home, a book Overview, Subjects, Prompt studio,
+Review, Generation, Cover, Exports and Brands. Check the following:
+
+1. Review shows ten groups and Next/Previous traverse the whole book; filters
+   and sort reset the cursor. Select page affects only visible subjects, while
+   explicit all/missing/attention generation scopes resolve across the book.
+2. Opening an image requests candidate detail; opening Prompt studio's editor
+   requests revisions. Earlier candidate/revision history loads on demand.
+3. Network traffic uses summary/section/status, never the retired full-book
+   GET. A repeated unchanged status request returns 304. Hidden tabs stop
+   polling. Expanded history displays a refresh notice when new work arrives.
+4. On a disposable test book, request an export, change its final selection,
+   and verify the completed download/manifest still describes the requested
+   snapshot. Repeat the same request key and verify there is one version.
+5. Request a brand style, leave and reopen the brand, and verify progress is
+   recovered. Edit its references before processing and verify the outdated
+   operation fails without overwriting the edited brand.
+
+Use the product's explicit confirmed deletion for any separately created
+browser test book. The rollback-only regression needs no cleanup.
 
 ## Small import sample
 

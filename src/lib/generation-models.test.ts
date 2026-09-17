@@ -23,6 +23,7 @@ const revision = {
 };
 
 function stubWrites(t: TestContext) {
+  stubPrisma(t, prisma, '$queryRaw', async () => []);
   const batches: Prisma.KdpGenerationBatchUncheckedCreateInput[] = [];
   const candidates: Prisma.KdpCandidateCreateManyInput[] = [];
   stubPrisma(t, prisma, '$transaction', (async (action: unknown) => {
