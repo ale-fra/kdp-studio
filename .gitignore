@@ -10,5 +10,7 @@ data/
 .local-storage/
 dist/
 coverage/
+test-results/
+playwright-report/
 prisma/migrations/**/migration_lock.toml
 *.tsbuildinfo

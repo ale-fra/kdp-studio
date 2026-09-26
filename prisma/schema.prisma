@@ -39,9 +39,43 @@ model KdpBook {
   batches            KdpGenerationBatch[]
   exports            KdpExport[]
   coverCandidates    KdpCoverCandidate[]
+  mazes              KdpMaze[]
 
   @@index([brandId])
   @@index([status, lastActivityAt])
+  @@schema("kdp_image_studio")
+}
+
+model KdpMaze {
+  id        String           @id @default(uuid())
+  bookId    String
+  book      KdpBook          @relation(fields: [bookId], references: [id], onDelete: Cascade)
+  title     String
+  createdAt DateTime         @default(now())
+  updatedAt DateTime         @updatedAt
+  versions  KdpMazeVersion[]
+
+  @@index([bookId, createdAt, id])
+  @@schema("kdp_image_studio")
+}
+
+model KdpMazeVersion {
+  id                String   @id @default(uuid())
+  mazeId            String
+  maze              KdpMaze  @relation(fields: [mazeId], references: [id], onDelete: Cascade)
+  version           Int
+  title             String
+  sourceName        String
+  sourceCandidateId String?
+  engineVersion     String
+  settings          Json
+  report            Json
+  sourcePath        String
+  puzzlePath        String
+  solutionPath      String
+  createdAt         DateTime @default(now())
+
+  @@unique([mazeId, version])
   @@schema("kdp_image_studio")
 }
 

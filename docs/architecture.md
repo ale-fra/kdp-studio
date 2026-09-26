@@ -123,6 +123,23 @@ the matching MinIO staging prefix. Workers do not claim work for a book marked
 for deletion, and asset cleanup errors are surfaced instead of being silently
 ignored.
 
+## Maze activity workspace
+
+The interactive native SVG maze engine lives in `src/lib/maze/` and runs in the
+browser. It preserves source SVG document isolation while raster masks provide
+geometry analysis. The Next.js API stores append-only `KdpMazeVersion` snapshots
+under a Book's `KdpMaze` and writes their original/puzzle/solution assets below
+the private Book storage prefix. Book locks, expected versions and idempotency
+protected historical saves; new Book saves are currently paused at the API.
+When a new source is loaded, the editor automatically sends a bounded preview
+to a server-side route, which calls the private bridge with `gpt-6-luna` at
+`max` reasoning to identify the object and suggest a name. The source filename
+remains the default; the suggestion is stored separately until the user applies
+it. The editor packages its current puzzle and solution SVGs into a named ZIP,
+and saved versions have immutable ZIP downloads. This interactive activity does
+not use the image-generation worker or create AI Candidates. See [Maze](maze.md)
+for boundaries and APIs.
+
 ## Bounded book APIs and background operations
 
 Screen-specific reads, cursor limits, request validation, idempotency and

@@ -16,6 +16,10 @@ export function createMockProvider(model = 'mock'): AiProvider {
   return {
     name: 'mock',
     model,
+    async suggestMazeName(input) {
+      const name = input.sourceName.replace(/\.svg$/i, '').replace(/[-_]+/g, ' ').trim();
+      return name || 'Maze object';
+    },
     async chatJson() {
       return {};
     },

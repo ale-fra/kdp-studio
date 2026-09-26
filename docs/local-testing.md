@@ -211,6 +211,17 @@ position,subject,constraints,variant_notes
    confirming, verify that the book disappears from the dashboard and both its
    `books/<book-id>` and `staging/<book-id>` MinIO prefixes are empty.
 
+## Maze acceptance
+
+Run the checks in [Maze](maze.md#verification). Use the included strawberry and
+styled SVGs to verify preserved source vectors, internal obstacle clearance,
+manual openings, automatic AI object-name suggestions that leave the source
+filename in place until **Apply suggested name** is clicked, two-file ZIP
+downloads, saved-version recovery and Studio themes. Confirm that new Book saves
+are paused without affecting existing saved mazes.
+The dedicated database test rolls back all fixtures and uses in-memory storage.
+Browser acceptance uses an isolated web process on port 3012 without a worker.
+
 ## Automated checks
 
 ### Home, review shortcuts, and themes

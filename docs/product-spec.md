@@ -621,6 +621,23 @@ The export screen must show a preview:
 The user confirms and creates a new version. Earlier exports remain
 downloadable and reproducible.
 
+### 5.10 Maze
+
+The main navigation includes **Maze**, a book-associated activity workspace
+for creating SVG mazes from an uploaded SVG, a built-in example or a ready
+book image. Its controls preserve the original maze-system capabilities,
+including native SVG artwork, obstacles, manual openings, labels/colors,
+density and repeatable paths. The editor can use `gpt-6-luna` at `max`
+reasoning to identify the pictured object and suggest a name automatically
+when a new source is loaded. The object-name field keeps the source image's
+name by default; the AI suggestion is shown separately and changes the field
+only when the publisher applies it. Its download is a ZIP named
+`<object-name>-maze.zip` containing separate puzzle and solution SVGs. Saving
+new mazes to Books is currently paused; existing saved versions remain readable
+and downloadable as immutable ZIPs. Maze activity does not alter image
+Candidates, final selections or existing book exports. See [Maze](maze.md) for
+the input contract, UI behavior and acceptance checks.
+
 ## 6. Composition/export capability
 
 ### Loading and export preparation

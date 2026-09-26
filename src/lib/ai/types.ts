@@ -13,6 +13,7 @@ export type GeneratedImage = {
 export type AiProvider = {
   name: string;
   model?: string;
+  suggestMazeName(input: { imageDataUrl: string; sourceName: string }): Promise<string>;
   chatJson(systemPrompt: string, userPrompt: string): Promise<unknown>;
   parseUnstructuredSubjects(input: string): Promise<ParsedImportDraft>;
   prepareSubjectPrompts(context: PromptPreparationContext, subject: ParsedSubject, variantCount: number): Promise<PreparedPrompts>;

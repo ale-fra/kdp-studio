@@ -1,0 +1,24 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="-10 -20 420 340" width="840" height="680" preserveAspectRatio="xMinYMid meet" stroke-linejoin="bevel">
+  <style>
+    .outline { fill: #fff; stroke: #30204c; stroke-width: 6; stroke-linecap: round; }
+    #solution { fill: #a80032; stroke: none; }
+    line { stroke: red; stroke-width: 19; }
+  </style>
+  <defs>
+    <linearGradient id="ink"><stop stop-color="#303070"/><stop offset="1" stop-color="#733050"/></linearGradient>
+    <circle id="dot" r="2" fill="url(#ink)"/>
+    <clipPath id="leaf-clip"><rect x="0" y="0" width="400" height="320"/></clipPath>
+  </defs>
+  <g transform="translate(10 5)" clip-path="url(#leaf-clip)">
+    <path class="outline" d="M30 130 C10 30 130 12 220 24 Q365 30 362 154 C360 265 180 280 70 246 Q20 225 30 130Z"/>
+    <g transform="rotate(-25 150 130)" stroke="url(#ink)" stroke-width="3" fill="none">
+      <ellipse cx="100" cy="110" rx="12" ry="23"/>
+      <circle cx="200" cy="170" r="15"/>
+      <path d="M245 90 Q260 80 275 100" stroke-linecap="square"/>
+    </g>
+    <path id="solution" fill-rule="evenodd" d="M130 180h30v35h-30Z m5 5v25h20v-25Z"/>
+    <use href="#dot" x="170" y="70"/>
+    <circle cx="189" cy="87" r="0.2" fill="green"/>
+  </g>
+  <ellipse cx="392" cy="287" rx="4" ry="7" fill="#357f50"/>
+</svg>
