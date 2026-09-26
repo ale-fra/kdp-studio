@@ -8,7 +8,12 @@ export type GeneratedImage = {
   provider: string;
   model: string;
   requestId?: string;
+  reportedModel?: string;
+  reportedQuality?: string;
 };
+
+export type ImageInput = { buffer: Buffer; contentType: string; filename: string };
+export type ImageEditInput = { prompt: string; image: ImageInput; references?: ImageInput[]; size?: string; quality?: string };
 
 export type AiProvider = {
   name: string;
@@ -20,10 +25,7 @@ export type AiProvider = {
   analyzeCoverStyle(input: CoverStyleAnalysisInput): Promise<string>;
   prepareCoverPrompt(input: CoverPromptInput): Promise<string>;
   generateImage(prompt: string): Promise<GeneratedImage>;
-  editImage(input: {
-    prompt: string;
-    image: { buffer: Buffer; contentType: string; filename: string };
-  }): Promise<GeneratedImage>;
+  editImage(input: ImageEditInput): Promise<GeneratedImage>;
 };
 
 export type { CoverReferenceImage };

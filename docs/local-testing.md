@@ -99,6 +99,59 @@ Review, Generation, Cover, Exports and Brands. Check the following:
 5. Request a brand style, leave and reopen the brand, and verify progress is
    recovered. Edit its references before processing and verify the outdated
    operation fails without overwriting the edited brand.
+6. Navigate Overview → Cover → Review → Cover without reloading. Cover must
+   wait for its own data and show the references without a rendering error.
+   Open **Delete** on a cover and cancel: the cover and selection must remain.
+   On a disposable book, confirm deletion of an unselected cover and then a
+   selected cover. Only the chosen cover disappears each time; deleting the
+   selected cover clears the Home cover thumbnail. The source drawings,
+   other covers and exports stay intact. Delete is unavailable while a cover
+   is generating, and a failed deletion remains visible inside the dialog.
+
+The rollback-only database regression also verifies single-cover deletion,
+selection clearing, attempt cleanup, preserved source images/exports, queued
+and terminal covers, running-cover rejection, and retry after storage errors.
+
+### Cover quality and series-layout acceptance
+
+See the [2026-09-20 verification record](cover-quality-verification.md) for
+real generation results, retained QA fixtures and provider limitations.
+
+Run `env -u NODE_OPTIONS KDP_API_DB_TEST=1 npm test` for the rollback-only cover
+regression. It verifies prompt preservation, stale-input rejection, real multipart
+reference ordering, independent cover settings, two models × two variants,
+immutable inputs after originals change, selection preservation, and reuse of
+saved artwork after a simulated export failure. Image calls and storage are
+stubbed in this test; it does not claim live provider quality.
+
+For browser verification, create a clearly named disposable Book and Brand.
+Copy a ready drawing into that Book, use the supplied Summer benchmark under
+`docs/assets/cover-quality/`, and limit real image generation to one candidate
+per mode with one model. On a database shared with production, run the local web
+process alone and call `processQueuedCoverPreparations(bookId)` and
+`processQueuedCovers(bookId)` only for this fixture. Do not launch a generic local
+worker that could claim unrelated production work. If local dev exhausts file
+watchers, use `npm run build` followed by `next start` on an unused loopback port.
+
+Verify the following in the browser:
+
+1. Exact title line breaks, subtitle, footer and author survive preparation.
+   The reviewed prompt remains editable and Generate stays unavailable before
+   review. Changing any design input invalidates approval.
+2. Full-cover mode sends the reference and drawing together. Compare the ready
+   cover with the benchmark at thumbnail and 100% sizes. Inspect saved inputs,
+   prompt, requested settings and actual returned/exported dimensions.
+3. Series mode previews without AI generation. Rendered wording must exactly
+   match the fields; all important content must fit inside configured margins.
+   Download both PNG and SVG and verify text remains editable in the SVG.
+4. Navigate Overview → Cover → Review → Cover; saved design and history load.
+   Check Brand text/layout defaults and a narrow viewport for overflow. The
+   existing selection and interior candidates must remain unchanged.
+
+Record provider errors and unsupported settings directly; never downgrade
+quality, drop reference images or switch models silently to make a test pass.
+Retained QA Books/Brands must be identified in the handoff and deleted only
+through the confirmed product deletion flow when their removal is authorized.
 
 Use the product's explicit confirmed deletion for any separately created
 browser test book. The rollback-only regression needs no cleanup.
@@ -125,7 +178,7 @@ position,subject,constraints,variant_notes
    lets you edit/reorder/remove subjects, and shows the original source.
 2. Open Brands, inspect the seeded Emily Cartwright profile, and create or
    edit another reusable author style. Confirm the editor is grouped as
-   Identity, Cover identity, Print defaults and Interior images. Confirm that
+   Identity, Cover identity, Series layout, Print defaults and Interior images. Confirm that
    description, default cover format, four safe margins and ordered
    reference-cover uploads are preserved after saving, and that the editor
    stays open so style extraction can follow in the same session. Remove one
@@ -162,8 +215,10 @@ position,subject,constraints,variant_notes
    exactly one final image per subject. Generating again must leave older
    candidates available. On a disposable book with at least two converted
    images, click **Use for cover** on two cards, open Book cover, optionally
-   add a description, and click **Generate covers**. With `AI_PROVIDER=mock`,
-   wait until two covers succeed, select one, download it, and confirm Home
+   set exact cover text, choose references and click **Prepare prompts**.
+   Review both drafts, approve them and generate one variant with one model.
+   With `AI_PROVIDER=mock`, wait until two full covers succeed, select one,
+   download it, and confirm Home
    shows that thumbnail. Confirm **Set as final** still works independently.
    If a cover fails, Retry must keep the earlier covers. On a wide desktop viewport, confirm that six
    candidate images fit on one subject row; click an image to open the full

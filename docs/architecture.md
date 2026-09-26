@@ -72,11 +72,34 @@ format/safe-margin values in addition to the existing interior art-direction
 prompt, plus an extracted cover-style prompt generated from the references. A
 Book may select one reusable brand profile and keep a book-specific override.
 The worker first analyzes up to six private reference images through the
-bridge's multimodal Responses endpoint. The Book cover page then takes
-ready interior SVGs selected on Review, rasterizes each drawing, compiles a
-complete prompt from Brand style, title, source subject, optional brief,
-format and margins, and calls `/images/edits`. Canonical cover assets are
-color PNGs under `books/<book-id>/covers/`. They never enter SVG conversion or
+bridge's multimodal Responses endpoint. Cover preparation is a separate
+`cover_preparation` operation. It freezes normalized PNG copies of the selected
+references and source drawings, including SHA-256 digests, under
+`books/<book-id>/cover-inputs/`. A context fingerprint invalidates approval when
+the Book, Brand, sources, content, layout or settings change. Approval creates
+one candidate per source/model/variant and stores the submitted prompt verbatim;
+it never invokes a second text-model call. The image-edit adapter submits all
+reference PNGs followed by the subject PNG as `image[]` multipart fields, with
+explicit cover quality and size. Unsupported bridge requests fail visibly;
+there is no automatic reference-free or lower-quality fallback.
+
+Candidate snapshots own exact content, selected references, geometry, requested
+size, quality, layout and prompt-preparation provenance. Frozen inputs are retained
+for the Book lifetime, including after reference replacement or candidate
+deletion. Worker claims use unique owner tokens and renewed leases. New requests
+use `queued_v2`/`running_v2`, preventing older workers from claiming work they
+cannot replay. Historical candidates remain supported without invented snapshots.
+
+The worker saves raw artwork before composition. Composition retries reuse it,
+preserving paid generations when rendering or storage fails. Full-cover PNGs fit
+the configured canvas without cropping. Series mode removes only edge-connected
+near-white background pixels, then composes the artwork, deterministic pastel
+wash and measured Lato glyphs. PNG rendering uses glyph paths; the companion SVG
+keeps editable text and embeds fonts/artwork. Renderer version, font hashes,
+safe-area measurements and actual returned/exported dimensions are recorded.
+Files use unique paths under `books/<book-id>/covers/<candidate-id>/` so a stale
+claim cannot overwrite another attempt. Completion is conditional on ownership.
+Cover assets never enter the interior SVG tracing or
 the interior export pipeline. Cover work is a separate worker queue and does
 not hold the interior subject gate. The publisher selects at most one cover;
 Home uses that image as the book thumbnail when it exists. Changing Brand
@@ -154,8 +177,9 @@ subject gate. Renewed leases and attempt tokens protect completion after a
 restart or competing claim. Database triggers invalidate read versions when
 workflow records change, including workers and final-selection edits.
 
-Cover generation is kicked in the same worker loop as SVG conversion and does
-not own the interior subject gate.
+Cover preparation and generation run alongside SVG conversion and do not own
+the interior subject gate. Local verification may call either processor with a
+Book ID to avoid processing unrelated queues against the shared database.
 
 The worker claims prompt work and image candidates with short leases. Imported
 subjects enter the prompt queue as part of the import transaction. Prompt

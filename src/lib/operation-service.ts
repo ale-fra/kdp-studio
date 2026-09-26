@@ -4,6 +4,8 @@ import { prisma } from './prisma';
 import { ApiError, activeBook, jsonValue } from './api';
 import { queuePromptPreparationForSubjects } from './prompt-service';
 import { analyzeBrandCoverStyle } from './cover-service';
+import { publicCoverPreparation } from './cover-workflow';
+import type { CoverPreparation } from './cover-design';
 
 export async function queuePromptOperation(tx: Prisma.TransactionClient, bookId: string, subjectIds: string[], variantCount?: number) {
   await activeBook(tx, bookId, true);
@@ -25,7 +27,7 @@ export async function finishPromptOperation(tx: Prisma.TransactionClient, operat
 export async function getOperation(operationId: string) {
   const operation = await prisma.kdpOperation.findUnique({ where: { id: operationId } });
   if (!operation) throw new ApiError(404, 'OPERATION_NOT_FOUND', 'Operation not found.');
-  let result = operation.result;
+  let result: unknown = operation.result;
   let status = operation.status;
   if (operation.kind === 'prompt_preparation') {
     await activeBook(prisma, operation.entityId);
@@ -39,6 +41,9 @@ export async function getOperation(operationId: string) {
       status = running || pending < total ? 'running' : 'queued';
       result = { completedCount: total - pending - failed, failedCount: failed, pendingCount: pending };
     }
+  } else if (operation.kind === 'cover_preparation') {
+    await activeBook(prisma, operation.entityId);
+    if (result) result = jsonValue(publicCoverPreparation(result as unknown as CoverPreparation));
   } else if (!(await prisma.kdpBrand.count({ where: { id: operation.entityId } }))) throw new ApiError(404, 'BRAND_NOT_FOUND', 'Brand not found.');
   return { id: operation.id, kind: operation.kind, status, result, error: operation.errorMessage ? { code: 'OPERATION_FAILED', message: operation.errorMessage } : null, createdAt: operation.createdAt };
 }

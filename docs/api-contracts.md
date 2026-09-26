@@ -17,9 +17,16 @@ not the number of subjects, candidates, imports or exports in a book.
 | `GET /api/candidates/:id` | Full compiled prompt and generation/conversion attempt details, loaded on demand |
 | `GET /api/books/:id/batches` | Batch summaries; default 12, maximum 50 |
 | `GET /api/books/:id/cover` | Cover settings, selected source previews and cover history; default 12, maximum 50 |
+| `POST /api/books/:id/cover/prepare` | `{ design, method?: "prepared" \| "manual" }`; 202 with operationId; freezes inputs and prepares editable prompts asynchronously |
+| `POST /api/books/:id/cover/generate` | `{ preparationId, approved: true, design, prompts: [{ sourceCandidateId, prompt }] }`; 202 with candidate IDs; preserves exact approved prompt bytes; stale inputs return 409 |
+| `POST /api/books/:id/cover/preview` | `{ design }`; PNG preview of series layout using the first selected source drawing; no AI image request |
+| `GET /api/cover-candidates/:id` | Exact prompt, saved design, requested settings, output metadata, attempts and reference metadata; excludes private storage paths |
+| `GET /api/cover-candidates/:id/inputs/:index` | Immutable reference or source image from the candidate snapshot |
+| `GET /api/cover-candidates/:id/layout` | Download editable SVG for a ready series cover; 404 if unavailable |
+| `DELETE /api/cover-candidates/:id` | Requires `{ "confirm": true }`; removes one cover and its PNG, clears its selection if selected, rejects generating covers with `409 COVER_IN_PROGRESS`; storage failure returns `502 COVER_DELETE_FAILED` and retains the cover for retry |
 | `GET /api/books/:id/exports` | Export summaries without manifests; default 12, maximum 50 |
 | `GET /api/exports/:id` | Frozen manifest and status; `downloadUrl` is null until completed |
-| `GET /api/operations/:id` | Prompt preparation or cover-style operation status and result |
+| `GET /api/operations/:id` | Interior prompt, cover prompt or cover-style operation status and public result |
 
 Lists return `{ items, nextCursor }`; pass `cursor` and optional `limit` for the
 next page. Cover uses `coverCandidates` instead of `items` alongside settings.

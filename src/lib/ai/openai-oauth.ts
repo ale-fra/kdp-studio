@@ -12,7 +12,7 @@ import {
 } from '../cover-prompt';
 import { buildDeterministicPrompts, buildPromptPreparationSystemPrompt, promptPreparationUserPrompt } from '../prompt-builder';
 import { createMockProvider } from './mock';
-import type { AiProvider, GeneratedImage } from './types';
+import type { AiProvider, GeneratedImage, ImageEditInput } from './types';
 import type { PromptPreparationContext } from '../types';
 
 type ChatResponse = {
@@ -28,6 +28,8 @@ type ResponsesResponse = {
 
 type ImageResponse = {
   data?: Array<{ b64_json?: string; url?: string }>;
+  model?: string;
+  quality?: string;
 };
 
 function baseUrl() {
@@ -171,18 +173,21 @@ async function generateImage(prompt: string, model: string, quality: string): Pr
     ...detected,
     provider: 'openai-oauth-bridge',
     model,
+    reportedModel: data.model,
+    reportedQuality: data.quality,
     requestId: response.headers.get('x-request-id') || response.headers.get('x-openai-request-id') || response.headers.get('request-id') || undefined,
   };
 }
 
-async function editImage(prompt: string, model: string, quality: string, image: { buffer: Buffer; contentType: string; filename: string }): Promise<GeneratedImage> {
+async function editImage(input: ImageEditInput, model: string, quality: string): Promise<GeneratedImage> {
   const form = new FormData();
   form.set('model', model);
-  form.set('prompt', prompt);
+  form.set('prompt', input.prompt);
   form.set('n', '1');
-  form.set('quality', quality);
-  form.set('size', process.env.OPENAI_OAUTH_IMAGE_SIZE || '1024x1024');
-  form.set('image', new Blob([new Uint8Array(image.buffer)], { type: image.contentType || 'image/png' }), image.filename || 'subject.png');
+  form.set('quality', input.quality || quality);
+  form.set('size', input.size || process.env.OPENAI_OAUTH_IMAGE_SIZE || '1024x1024');
+  const images = [...(input.references || []), input.image];
+  for (const image of images) form.append(images.length > 1 ? 'image[]' : 'image', new Blob([new Uint8Array(image.buffer)], { type: image.contentType || 'image/png' }), image.filename);
   const response = await fetch(`${baseUrl()}/images/edits`, {
     method: 'POST',
     headers: { ...authHeaders() },
@@ -208,6 +213,8 @@ async function editImage(prompt: string, model: string, quality: string, image: 
     ...detected,
     provider: 'openai-oauth-bridge',
     model,
+    reportedModel: data.model,
+    reportedQuality: data.quality,
     requestId: response.headers.get('x-request-id') || response.headers.get('x-openai-request-id') || response.headers.get('request-id') || undefined,
   };
 }
@@ -330,7 +337,7 @@ export function createOpenAiOAuthProvider(options: { model?: string | null; qual
       return row.prompt.trim();
     },
     generateImage: (prompt) => generateImage(prompt, model, quality),
-    editImage: (input) => editImage(input.prompt, model, quality, input.image),
+    editImage: (input) => editImage(input, model, quality),
   };
 }
 

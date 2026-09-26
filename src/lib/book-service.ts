@@ -187,7 +187,7 @@ export async function deleteBook(bookId: string) {
       await tx.kdpImport.deleteMany({ where: { bookId } });
       if (batchIds.length) await tx.kdpGenerationBatch.deleteMany({ where: { id: { in: batchIds } } });
       if (exportIds.length) await tx.kdpExport.deleteMany({ where: { id: { in: exportIds } } });
-      await tx.kdpOperation.deleteMany({ where: { entityId: bookId, kind: 'prompt_preparation' } });
+      await tx.kdpOperation.deleteMany({ where: { entityId: bookId, kind: { in: ['prompt_preparation', 'cover_preparation'] } } });
       await tx.kdpBook.delete({ where: { id: bookId } });
       return book;
     });

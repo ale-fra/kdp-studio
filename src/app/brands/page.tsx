@@ -6,6 +6,8 @@ import Image from 'next/image';
 import type { ChangeEvent, DragEvent, FormEvent, KeyboardEvent } from 'react';
 import { useEffect, useMemo, useState } from 'react';
 import { AppShell } from '../components/app-shell';
+import { CoverLayoutFields } from '../components/cover-layout-fields';
+import { DEFAULT_COVER_LAYOUT, coverDefaultsSchema, coverLayoutSchema, type CoverLayout } from '@/lib/cover-design';
 
 type BrandReference = {
   id: string;
@@ -19,6 +21,8 @@ type BrandReference = {
 };
 
 type Brand = {
+  coverDefaults: { subtitle: string; footer: string; author: string } | null;
+  coverLayout: CoverLayout | null;
   id: string;
   name: string;
   description: string | null;
@@ -40,6 +44,8 @@ type Brand = {
 };
 
 type BrandDraft = {
+  coverDefaults: { subtitle: string; footer: string; author: string };
+  coverLayout: CoverLayout;
   name: string;
   description: string;
   artDirectorPrompt: string;
@@ -55,9 +61,11 @@ type BrandDraft = {
 };
 
 type BusyState = 'save' | 'style' | 'delete' | null;
-type BrandSection = 'identity' | 'cover' | 'print' | 'interior';
+type BrandSection = 'identity' | 'cover' | 'layout' | 'print' | 'interior';
 
 const EMPTY_DRAFT: BrandDraft = {
+  coverDefaults: { subtitle: '', footer: '', author: '' },
+  coverLayout: DEFAULT_COVER_LAYOUT,
   name: '',
   description: '',
   artDirectorPrompt: '',
@@ -78,8 +86,9 @@ const ACCEPTED_REFERENCE_TYPES = ['image/png', 'image/jpeg', 'image/webp'];
 const SECTIONS: { id: BrandSection; index: string; title: string; hint: string; scope: string }[] = [
   { id: 'identity', index: '01', title: 'Identity', hint: 'Name and cover description', scope: 'Profile' },
   { id: 'cover', index: '02', title: 'Cover identity', hint: 'References and extracted style', scope: 'Covers' },
-  { id: 'print', index: '03', title: 'Print defaults', hint: 'Finished size and safe margins', scope: 'Print' },
-  { id: 'interior', index: '04', title: 'Interior images', hint: 'Art direction for book pages', scope: 'Interiors' },
+  { id: 'layout', index: '03', title: 'Series layout', hint: 'Cover wording and typography', scope: 'Layout' },
+  { id: 'print', index: '04', title: 'Print defaults', hint: 'Finished size and safe margins', scope: 'Print' },
+  { id: 'interior', index: '05', title: 'Interior images', hint: 'Art direction for book pages', scope: 'Interiors' },
 ];
 
 function dateLabel(value: string) {
@@ -113,6 +122,8 @@ function draftFromBrand(brand: Brand): BrandDraft {
     safeMarginLeft: String(brand.safeMarginLeft),
     safeMarginUnit: brand.safeMarginUnit,
     coverStylePrompt: brand.coverStylePrompt || '',
+    coverDefaults: coverDefaultsSchema.safeParse(brand.coverDefaults).success ? brand.coverDefaults! : { subtitle: '', footer: '', author: '' },
+    coverLayout: coverLayoutSchema.safeParse(brand.coverLayout).success ? brand.coverLayout! : DEFAULT_COVER_LAYOUT,
   };
 }
 
@@ -210,9 +221,10 @@ export default function BrandsPage() {
   const [dragOver, setDragOver] = useState(false);
   const [styleGeneratedAt, setStyleGeneratedAt] = useState<string | null>(null);
 
-  const sectionStatus = useMemo(() => ({
+  const sectionStatus = useMemo<Record<BrandSection, boolean>>(() => ({
     identity: Boolean(draft.name.trim()),
     cover: editingReferences.length > 0 && Boolean(draft.coverStylePrompt.trim()),
+    layout: coverLayoutSchema.safeParse(draft.coverLayout).success,
     print: Number(draft.coverWidth) > 0 && Number(draft.coverHeight) > 0,
     interior: Boolean(draft.artDirectorPrompt.trim()),
   }), [draft, editingReferences.length]);
@@ -506,7 +518,7 @@ export default function BrandsPage() {
                     key={section.id}
                     className={`brand-editor-nav-item ${sectionStatus[section.id] ? 'ready' : ''}`}
                     type="button"
-                    data-scope={section.id}
+                    data-scope={section.id === 'layout' ? 'cover' : section.id}
                     onClick={() => scrollToSection(section.id)}
                   >
                     <span className="brand-section-index">{section.index}</span>
@@ -621,9 +633,15 @@ export default function BrandsPage() {
                   </div>
                 </section>
 
+                <section className="brand-section stack" id="brand-section-layout" data-scope="cover" aria-labelledby="brand-layout-title">
+                  <header className="brand-section-header"><span className="brand-section-index">03</span><div><p className="brand-section-kicker">Layout</p><h3 id="brand-layout-title">Series layout defaults</h3><p className="muted">Reusable cover wording and typography. Books can override these settings; earlier covers retain their saved design.</p></div></header>
+                  <div className="cover-editor-grid">{(['subtitle', 'footer', 'author'] as const).map((key) => <div className="field" key={key}><label htmlFor={`brand-default-${key}`}>{key === 'subtitle' ? 'Subtitle / audience' : key === 'footer' ? 'Footer / badge' : 'Author'}</label><input id={`brand-default-${key}`} value={draft.coverDefaults[key]} onChange={(e) => setDraft((current) => ({ ...current, coverDefaults: { ...current.coverDefaults, [key]: e.target.value } }))} /></div>)}</div>
+                  <CoverLayoutFields value={draft.coverLayout} prefix="brand-layout" onChange={(coverLayout) => setDraft((current) => ({ ...current, coverLayout }))} />
+                </section>
+
                 <section className="brand-section" id="brand-section-print" data-scope="print" aria-labelledby="brand-print-title">
                   <header className="brand-section-header">
-                    <span className="brand-section-index">03</span>
+                    <span className="brand-section-index">04</span>
                     <div>
                       <p className="brand-section-kicker">Print</p>
                       <h3 id="brand-print-title">Print defaults</h3>
@@ -661,7 +679,7 @@ export default function BrandsPage() {
 
                 <section className="brand-section" id="brand-section-interior" data-scope="interior" aria-labelledby="brand-interior-title">
                   <header className="brand-section-header">
-                    <span className="brand-section-index">04</span>
+                    <span className="brand-section-index">05</span>
                     <div>
                       <p className="brand-section-kicker">Interiors</p>
                       <h3 id="brand-interior-title">Interior images</h3>

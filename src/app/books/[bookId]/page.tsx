@@ -11,6 +11,8 @@ import { IMAGE_MODELS, generationSummary, imageModelPresentation } from '@/lib/i
 import { ImageModelBadge, ImageModelSelector } from '../../components/image-models';
 import { AppShell } from '../../components/app-shell';
 import { CoverWorkspace } from './cover-workspace';
+import type { CoverDesign } from '@/lib/cover-design';
+import type { CoverPreparationState } from './cover-editor';
 
 type Variant = { id: string; variantNumber: number; prompt: string };
 type PromptRevision = { id: string; revisionNumber: number; status: string; canonicalPrompt: string; variantCount: number; variants: Variant[]; preparationMethod: string; createdAt: string };
@@ -24,7 +26,7 @@ type BookBrandReference = { id: string; originalName: string; contentType: strin
 type BookBrand = { id: string; name: string; artDirectorPrompt: string; description: string | null; coverWidth: number; coverHeight: number; coverUnit: string; safeMarginTop: number; safeMarginRight: number; safeMarginBottom: number; safeMarginLeft: number; safeMarginUnit: string; coverStylePrompt: string | null; coverStyleGeneratedAt: string | null; references: BookBrandReference[] };
 type CoverSource = { candidateId: string; subjectId: string; subjectName: string; imageUrl: string };
 type CoverCandidate = { id: string; status: string; sourceCandidateId: string; sourceSubjectName: string; imageUrl: string | null; selected: boolean; errorMessage: string | null; createdAt: string; promptUsed: string };
-type Book = { imageModels: string[]; id: string; title: string; audience: string | null; brandId: string | null; brand: BookBrand | null; brandOverride: string | null; coverSubject: string | null; coverBrief: string | null; coverPrompt: string | null; coverPromptGeneratedAt: string | null; coverPromptStale: boolean; coverSources: CoverSource[]; coverCandidates: CoverCandidate[]; selectedCoverId: string | null; defaultVariantCount: number; outputProfile: string; status: string; lastActivityAt: string; subjects: Subject[]; batches: Batch[]; exports: BookExport[]; progress: BookProgress; counts: { approvedSubjects: number; missingPrompts: number; exportableFinals: number; exportableSubjects: number } };
+type Book = { coverDesign: CoverDesign | null; coverPreparation: CoverPreparationState | null; imageModels: string[]; id: string; title: string; audience: string | null; brandId: string | null; brand: BookBrand | null; brandOverride: string | null; coverSubject: string | null; coverBrief: string | null; coverPrompt: string | null; coverPromptGeneratedAt: string | null; coverPromptStale: boolean; coverSources: CoverSource[]; coverCandidates: CoverCandidate[]; selectedCoverId: string | null; defaultVariantCount: number; outputProfile: string; status: string; lastActivityAt: string; subjects: Subject[]; batches: Batch[]; exports: BookExport[]; progress: BookProgress; counts: { approvedSubjects: number; missingPrompts: number; exportableFinals: number; exportableSubjects: number } };
 type Preview = { format: string; detectedTitle?: string; detectedDirections?: string; subjects: Array<{ position?: number; rawSubject: string; constraints?: string; variantNotes?: string }>; warnings: Array<{ code: string; message: string; position?: number }>; errors: Array<{ code: string; message: string; position?: number }>; needsLlmFallback: boolean };
 type LightboxState = { subject: Subject; candidate: Candidate };
 type ChatMessage = { role: 'user' | 'assistant'; content: string };
@@ -111,7 +113,7 @@ function BookWorkspace() {
   const router = useRouter();
   const searchParams = useSearchParams();
   const bookId = params.bookId;
-  const [book, setBook] = useState<Book | null>(null);
+  const [book, setBook] = useState<(Book & { coverDesign: CoverDesign | null; coverPreparation: CoverPreparationState | null }) | null>(null);
   const requestedTab = searchParams.get('tab');
   const tab: BookSection = isBookSection(requestedTab) ? requestedTab : 'overview';
   const [loading, setLoading] = useState(true);
@@ -144,8 +146,9 @@ function BookWorkspace() {
   const [deleteOpen, setDeleteOpen] = useState(false);
   const [brands, setBrands] = useState<BrandOption[]>([]);
   const [settings, setSettings] = useState({ title: '', audience: '', brandId: '', brandOverride: '', defaultVariantCount: 3, imageModels: [] as string[] });
-  const [coverBrief, setCoverBrief] = useState('');
   const cursor = searchParams.get('cursor');
+  const viewKey = JSON.stringify([bookId, tab, cursor, reviewFilter, reviewSort]);
+  const [loadedViewKey, setLoadedViewKey] = useState<string | null>(null);
   const [nextCursor, setNextCursor] = useState<string | null>(null);
   const [pageHistory, setPageHistory] = useState<Array<string | null>>([]);
   const [revisionCursor, setRevisionCursor] = useState<string | null>(null);
@@ -155,7 +158,6 @@ function BookWorkspace() {
   const [actionRevisions, setActionRevisions] = useState<Record<string, string>>({});
   const loadController = useRef<AbortController | null>(null);
   const initializedBook = useRef<string | null>(null);
-  const initializedCover = useRef<string | null>(null);
   const detailRequest = useRef(0);
 
   async function readResponse<T>(response: Response): Promise<T> {
@@ -214,7 +216,7 @@ function BookWorkspace() {
         ...(section === 'batches' ? { batches: data!.items as Batch[] } : {}),
         ...(section === 'exports' ? { exports: data!.items as BookExport[] } : {}),
         ...(section === 'cover' ? data : {}),
-      } as Book;
+      } as Book & { coverDesign: CoverDesign | null; coverPreparation: CoverPreparationState | null };
       setBook(nextBook);
       expandedHistory.current = false;
       setUpdatesAvailable(false);
@@ -223,15 +225,19 @@ function BookWorkspace() {
         initializedBook.current = bookId;
         setVariantCount(summary.defaultVariantCount);
       }
-      if (section === 'cover' && initializedCover.current !== bookId) {
-        initializedCover.current = bookId;
-        setCoverBrief(nextBook.coverBrief || '');
-      }
       setError(null);
     } catch (cause) {
-      if (!controller.signal.aborted) setError(cause instanceof Error ? cause.message : 'Book could not be loaded.');
-    } finally { if (!controller.signal.aborted) setLoading(false); }
-  }, [bookId, tab, cursor, reviewFilter, reviewSort]);
+      if (!controller.signal.aborted) {
+        setError(cause instanceof Error ? cause.message : 'Book could not be loaded.');
+        if (!silent) setBook(null);
+      }
+    } finally {
+      if (!controller.signal.aborted) {
+        setLoadedViewKey(viewKey);
+        setLoading(false);
+      }
+    }
+  }, [bookId, tab, cursor, reviewFilter, reviewSort, viewKey]);
 
   useEffect(() => {
     const timer = window.setTimeout(() => void load(), 0);
@@ -364,16 +370,17 @@ function BookWorkspace() {
     await apiAction('cover-sources', `/api/books/${bookId}/cover/sources`, 'PUT', { candidateIds });
   }
 
-  async function generateCovers() {
-    await apiAction('generate-covers', `/api/books/${bookId}/cover/generate`, 'POST', { coverBrief: coverBrief.trim() || null });
-  }
-
   async function selectCover(coverCandidateId: string | null) {
     await apiAction('select-cover', `/api/books/${bookId}/cover/selection`, 'PUT', { coverCandidateId });
   }
 
   async function retryCover(coverId: string) {
     await apiAction(`retry-cover-${coverId}`, `/api/cover-candidates/${coverId}/retry`, 'POST');
+  }
+
+  async function deleteCover(coverId: string) {
+    await readResponse(await mutationFetch(`/api/cover-candidates/${coverId}`, 'DELETE', { confirm: true }));
+    await load(true);
   }
   async function savePrompt() {
     if (!promptEditor) return;
@@ -547,7 +554,7 @@ function BookWorkspace() {
   const filteredReviewSubjects = book?.subjects || [];
   const generationSubjectIds = generationScope === 'selected' ? actionSubjectIds : undefined;
 
-  if (loading) return <BookShell tab={tab} onSelect={setTab}><div className="main-inner"><div className="empty-state"><span className="spinner dark" /><p className="muted">Loading book…</p></div></div></BookShell>;
+  if (loading || loadedViewKey !== viewKey) return <BookShell tab={tab} onSelect={setTab}><div className="main-inner"><div className="empty-state"><span className="spinner dark" /><p className="muted">Loading book…</p></div></div></BookShell>;
   if (!book) return <BookShell tab={tab} onSelect={setTab}><div className="main-inner"><div className="notice danger">{error || 'Book not found.'}</div></div></BookShell>;
 
   const selectedPercent = book.progress.subjectCount ? Math.round((book.progress.selectedCount / book.progress.subjectCount) * 100) : 0;
@@ -574,6 +581,9 @@ function BookWorkspace() {
 
         {tab === 'cover' ? <CoverWorkspace
           book={{
+            id: book.id,
+            coverDesign: book.coverDesign,
+            coverPreparation: book.coverPreparation,
             title: book.title,
             brand: book.brand,
             coverSources: book.coverSources || [],
@@ -581,17 +591,16 @@ function BookWorkspace() {
             selectedCoverId: book.selectedCoverId,
             coverBrief: book.coverBrief,
           }}
-          coverBrief={coverBrief}
           hasReadyInteriorImages={book.progress.readyCandidateCount > 0}
-          busy={busy === 'generate-covers'}
-          onBriefChange={setCoverBrief}
+          busy={Boolean(busy)}
           onRemoveSource={(candidateId) => {
             const candidateIds = (book.coverSources || []).map((source) => source.candidateId).filter((id) => id !== candidateId);
             void apiAction('cover-sources', `/api/books/${bookId}/cover/sources`, 'PUT', { candidateIds });
           }}
-          onGenerate={() => void generateCovers()}
+          onRefresh={() => load(true)}
           onSelectCover={(id) => void selectCover(id)}
           onRetryCover={(id) => void retryCover(id)}
+          onDeleteCover={deleteCover}
           onOpenSettings={openSettings}
           onOpenReview={() => setTab('review')}
         /> : null}

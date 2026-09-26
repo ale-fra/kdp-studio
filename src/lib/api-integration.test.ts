@@ -6,27 +6,32 @@ import { unzipSync } from 'fflate';
 import { prisma } from './prisma';
 import { ApiError, idempotent } from './api';
 import { createBookWithImport } from './book-service';
-import { getBookSummary, getSubjects, getSubjectCandidates, getCandidate, resolveTargets } from './book-queries';
+import { getBookSummary, getSubjects, getSubjectCandidates, getCandidate, getCover, resolveTargets } from './book-queries';
 import { queueBookExport, processQueuedExports, retryExport } from './exporter';
 import { setFinalSelection } from './selection-service';
 import { retryCandidate } from './generation-service';
 import { approvePrompts, savePromptRevision } from './prompt-service';
 import { queuePromptOperation, finishPromptOperation, getOperation, queueCoverStyle, processQueuedStyles } from './operation-service';
 import sharp from 'sharp';
-import { setStorageBackendForTests, type StorageBackend } from './storage';
+import { coverStoragePath, setStorageBackendForTests, type StorageBackend } from './storage';
 import { GET as statusGET } from '../app/api/books/[bookId]/status/route';
 import { POST as batchPOST } from '../app/api/books/[bookId]/batches/route';
+import { DELETE as coverDELETE } from '../app/api/cover-candidates/[id]/route';
 
 /** All rows remain uncommitted and are rolled back, so real workers cannot claim them. */
 test('PostgreSQL: bounded reads, ETag, idempotency, immutable export and recovery', { skip: process.env.KDP_API_DB_TEST !== '1' }, async (t) => {
   t.after(() => prisma.$disconnect());
   const rollback = new Error('intentional test rollback');
   const objects = new Map<string, Buffer>();
+  let removalFailure: string | null = null;
   const backend = {
     ensureBucket: async () => {},
     get: async (key: string) => { const buffer = objects.get(key); if (!buffer) throw new Error('Test asset missing'); return { buffer, contentType: key.endsWith('.svg') ? 'image/svg+xml' : 'application/zip' }; },
     put: async (key: string, buffer: Uint8Array | string) => { objects.set(key, Buffer.from(buffer)); },
-    removeObject: async (key: string) => { objects.delete(key); },
+    removeObject: async (key: string) => {
+      if (key === removalFailure) throw new Error('Object storage unavailable');
+      objects.delete(key);
+    },
   } as unknown as StorageBackend;
   setStorageBackendForTests(backend);
   const actual = prisma.$transaction.bind(prisma);
@@ -158,8 +163,58 @@ test('PostgreSQL: bounded reads, ETag, idempotency, immutable export and recover
         await processQueuedStyles(brand.id);
         assert.equal((await getOperation(outdatedStyle.operationId)).status, 'failed');
         assert.equal((await tx.kdpBrand.findUniqueOrThrow({ where: { id: brand.id } })).coverStylePrompt, savedBrand.coverStylePrompt);
+
+        const deleteCover = (id: string) => coverDELETE(new Request(`http://test/api/cover-candidates/${id}`, {
+          method: 'DELETE', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ confirm: true }),
+        }), { params: Promise.resolve({ id }) });
+        const covers = [];
+        for (const status of ['succeeded', 'succeeded', 'queued', 'running', 'failed', 'cancelled']) {
+          const id = randomUUID();
+          const outputPath = status === 'succeeded' ? coverStoragePath(bookId, id) : null;
+          covers.push(await tx.kdpCoverCandidate.create({ data: { id, bookId, sourceCandidateId: candidates[0], sourceSubjectName: 'Test cover', promptUsed: 'Preserved cover prompt', status, outputPath } }));
+          if (outputPath) objects.set(outputPath, Buffer.from('test cover PNG'));
+        }
+        const [selectedCover, otherCover, queuedCover, runningCover, failedCover, cancelledCover] = covers;
+        await tx.kdpCoverAttempt.create({ data: { coverId: selectedCover.id, attemptNumber: 1, status: 'succeeded', outputPath: selectedCover.outputPath } });
+        await tx.kdpBook.update({ where: { id: bookId }, data: { selectedCoverId: selectedCover.id, coverSourceCandidateIds: [candidates[0]] } });
+        const selectedCoverVersion = (await statusGET(new Request('http://test/status'), context)).headers.get('etag')!;
+        const sourceBeforeDeletion = await tx.kdpCandidate.findUniqueOrThrow({ where: { id: candidates[0] } });
+        const exportsBeforeDeletion = await tx.kdpExport.findMany({ where: { bookId } });
+
+        removalFailure = selectedCover.outputPath;
+        const unavailable = await deleteCover(selectedCover.id);
+        assert.equal(unavailable.status, 502);
+        assert.equal((await unavailable.json()).error.code, 'COVER_DELETE_FAILED');
+        assert.equal((await tx.kdpBook.findUniqueOrThrow({ where: { id: bookId } })).selectedCoverId, selectedCover.id);
+        assert.equal(await tx.kdpCoverCandidate.count({ where: { id: selectedCover.id } }), 1);
+        assert.equal(objects.has(selectedCover.outputPath!), true);
+        removalFailure = null;
+
+        const inProgress = await deleteCover(runningCover.id);
+        assert.equal(inProgress.status, 409);
+        assert.equal((await inProgress.json()).error.code, 'COVER_IN_PROGRESS');
+        assert.equal(await tx.kdpCoverCandidate.count({ where: { id: runningCover.id } }), 1);
+        assert.equal((await deleteCover(randomUUID())).status, 404);
+        assert.equal((await deleteCover(otherCover.id)).status, 200);
+        assert.equal((await tx.kdpBook.findUniqueOrThrow({ where: { id: bookId } })).selectedCoverId, selectedCover.id, 'deleting an unselected cover preserves the selection');
+        assert.equal(objects.has(otherCover.outputPath!), false);
+        assert.equal((await deleteCover(selectedCover.id)).status, 200);
+        assert.equal(await tx.kdpCoverAttempt.count({ where: { coverId: selectedCover.id } }), 0);
+        const bookAfterCoverDeletion = await tx.kdpBook.findUniqueOrThrow({ where: { id: bookId } });
+        assert.equal(bookAfterCoverDeletion.selectedCoverId, null);
+        assert.deepEqual(bookAfterCoverDeletion.coverSourceCandidateIds, [candidates[0]]);
+        assert.equal(objects.has(selectedCover.outputPath!), false);
+        assert.equal((await statusGET(new Request('http://test/status', { headers: { 'If-None-Match': selectedCoverVersion } }), context)).status, 200);
+        for (const cover of [queuedCover, failedCover, cancelledCover]) assert.equal((await deleteCover(cover.id)).status, 200);
+        assert.deepEqual((await getCover(bookId, new URL('http://test/cover'))).coverCandidates.map((cover) => cover.id), [runningCover.id]);
+        assert.deepEqual(await tx.kdpCandidate.findUniqueOrThrow({ where: { id: candidates[0] } }), sourceBeforeDeletion);
+        assert.deepEqual(await tx.kdpExport.findMany({ where: { bookId } }), exportsBeforeDeletion);
+
         await tx.kdpBook.update({ where: { id: bookId }, data: { status: 'deleting' } });
         await assert.rejects(retryCandidate(candidates[0], tx), (error: unknown) => error instanceof ApiError && error.code === 'BOOK_INACTIVE');
+        const inactive = await deleteCover(runningCover.id);
+        assert.equal(inactive.status, 409);
+        assert.equal((await inactive.json()).error.code, 'BOOK_INACTIVE');
       } finally {
         for (const [key, value] of previous) target[key] = value;
         target.$transaction = oldTransaction;

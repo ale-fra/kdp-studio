@@ -4,6 +4,8 @@ import { prisma } from './prisma';
 import { ApiError, activeBook, type Database } from './api';
 import { candidateImageUrl } from './candidate-image';
 import { coverImageUrl } from './cover-service';
+import { initialCoverDesign, coverDesignSchema, type CoverPreparation } from './cover-design';
+import { coverState, publicCoverPreparation } from './cover-workflow';
 import { resolveBookImageModels } from './config';
 import { resolveCandidatePrompt } from './prompt-builder';
 import type { BookProgress } from './book-summary';
@@ -226,15 +228,24 @@ export async function getExports(bookId: string, url: URL) {
 
 export async function getCover(bookId: string, url: URL) {
   const page = pagination(url, `${bookId}:covers`, 12);
-  const book = await prisma.kdpBook.findUnique({ where: { id: bookId }, select: { status: true, brand: { include: { references: { orderBy: { position: 'asc' }, select: { id: true, originalName: true, contentType: true, width: true, height: true, position: true, bytes: true, createdAt: true, updatedAt: true } } } }, coverBrief: true, coverPrompt: true, coverPromptGeneratedAt: true, selectedCoverId: true, coverSourceCandidateIds: true } });
+  const book = await prisma.kdpBook.findUnique({ where: { id: bookId }, select: { title: true, imageModels: true, coverDesign: true, coverPreparationId: true, status: true, brand: { include: { references: { orderBy: { position: 'asc' }, select: { id: true, originalName: true, contentType: true, width: true, height: true, position: true, bytes: true, createdAt: true, updatedAt: true } } } }, coverBrief: true, coverPrompt: true, coverPromptGeneratedAt: true, selectedCoverId: true, coverSourceCandidateIds: true } });
   if (!book || book.status !== 'active') throw new ApiError(404, 'BOOK_NOT_FOUND', 'Book not found.');
   const [sources, covers] = await Promise.all([
     prisma.kdpCandidate.findMany({ where: { id: { in: book.coverSourceCandidateIds }, subject: { bookId } }, select: { ...candidateSelect, subject: { select: { normalizedName: true } } } }),
     prisma.kdpCoverCandidate.findMany({ where: { bookId, ...dateAfter(page.cursor) }, orderBy: [{ createdAt: 'desc' }, { id: 'desc' }], take: page.limit + 1 }),
   ]);
   const result = datePage(covers, page);
-  return { brand: book.brand, coverBrief: book.coverBrief, coverPrompt: book.coverPrompt, coverPromptGeneratedAt: book.coverPromptGeneratedAt, selectedCoverId: book.selectedCoverId,
+  const savedDesign = coverDesignSchema.safeParse(book.coverDesign);
+  const design = savedDesign.success ? savedDesign.data : book.brand ? initialCoverDesign(book, book.brand) : null;
+  const operation = book.coverPreparationId ? await prisma.kdpOperation.findFirst({ where: { id: book.coverPreparationId, kind: 'cover_preparation', entityId: bookId } }) : null;
+  const prepared = operation?.result as unknown as CoverPreparation | null;
+  let stale = false;
+  if (prepared) {
+    try { stale = (await coverState(bookId, prepared.design)).contextHash !== prepared.contextHash; }
+    catch { stale = true; }
+  }
+  return { brand: book.brand, coverDesign: design, coverPreparation: operation ? { id: operation.id, status: operation.status, error: operation.errorMessage, stale, result: prepared ? publicCoverPreparation(prepared) : null } : null, coverBrief: book.coverBrief, coverPrompt: book.coverPrompt, coverPromptGeneratedAt: book.coverPromptGeneratedAt, selectedCoverId: book.selectedCoverId,
     coverSources: book.coverSourceCandidateIds.flatMap((id) => { const c = sources.find((c) => c.id === id); return c ? [{ candidateId: c.id, subjectId: c.subjectId, subjectName: c.subject.normalizedName, imageUrl: candidateImageUrl(c) }] : []; }),
-    coverCandidates: result.items.map((c) => ({ id: c.id, status: c.status, sourceCandidateId: c.sourceCandidateId, sourceSubjectName: c.sourceSubjectName, imageUrl: coverImageUrl(c), selected: c.id === book.selectedCoverId, errorMessage: c.errorMessage, createdAt: c.createdAt, promptUsed: c.promptUsed })), nextCursor: result.nextCursor,
+    coverCandidates: result.items.map((c) => ({ id: c.id, status: c.status, sourceCandidateId: c.sourceCandidateId, sourceSubjectName: c.sourceSubjectName, imageUrl: coverImageUrl(c), selected: c.id === book.selectedCoverId, errorMessage: c.errorMessage, createdAt: c.createdAt, promptUsed: c.promptUsed, model: c.model, variantNumber: c.variantNumber, width: c.width, height: c.height, outputMetadata: c.outputMetadata, hasLayout: Boolean(c.renderedSvgPath) })), nextCursor: result.nextCursor,
   };
 }

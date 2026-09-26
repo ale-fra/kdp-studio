@@ -308,8 +308,8 @@ application sidebar so the book page keeps the full content width. Sections
 are kept in the URL as `tab` (and optional `filter` for the review gallery):
 
 - **Overview** — progress, next actions and book settings;
-- **Book cover** — select ready Review images, generate one color cover per
-  drawing, choose the book cover;
+- **Book cover** — select ready Review images, review exact cover prompts,
+  generate variants with selected models, and choose the book cover;
 - **Book content** — Subjects, Prompt studio, Generation, Review gallery and
   Exports.
 
@@ -324,21 +324,57 @@ The Cover page generates color cover images from ready Review-gallery drawings:
    Without references, invite them to add covers on the Brand page. With
    references but no style, invite them to generate the style once from the
    Brand page. Style extraction belongs to the Brand, not to each Book.
-3. Cover-specific inputs: one or more ready Review images (required, including
-   images that are not the coloring-page final), and an optional cover
-   description. The title is prefilled and read-only.
+3. Cover-specific inputs: one or more ready Review images (including images
+   that are not the coloring-page final), one to six reference covers, exact
+   title lines, subtitle/audience, footer/badge, author and optional direction.
+   Brand defaults prefill optional text; an author is never inferred from the
+   Brand name. Cover text remains editable independently of the Book title.
 4. Show the print constraints: format, orientation, safe margins, and the
    reserved top and bottom bands that must stay free of text and illustration.
-5. Generate compiles a complete prompt per source and queues a server-side
-   `/images/edits` call with the attached drawing, Brand style, exact title,
-   format and margins.
+5. **Prepare prompts** creates an editable draft per drawing. **Use my own
+   prompts** skips AI preparation. Template fallbacks are labelled explicitly.
+   After reviewing, the publisher approves the exact prompts and sees the
+   total: drawings × selected models × 1–5 variants. Generate preserves each
+   approved prompt verbatim and attaches actual reference images first, then
+   the subject drawing, to the server-side `/images/edits` request. Cover
+   quality and resolution are independent of interior defaults. Both supported
+   models can be selected; every requested model/variant gets its own history.
 6. Covers append as history. The publisher selects one as the book cover and
    can download any ready PNG. The selected cover is the Home thumbnail. Until
    then Home uses an interior image.
 
+Each cover has an explicit **Delete** action with a preview and confirmation.
+Deleting one cover removes its PNG and generation history while keeping its
+source drawing and the other covers. Deleting the selected cover clears the
+selection, so Home falls back to an interior image. Queued covers can be
+deleted before generation starts; a generating cover must finish first.
+If image storage is unavailable, deletion reports an error and retains the
+cover record and selection so the publisher can retry.
+
 Adding or removing a Brand reference invalidates the extracted style and
-requires a new analysis. Changing the Book title, cover format or safe margins
-applies to new Generate actions; earlier covers stay in history.
+requires a new analysis. Changing the title, Brand, sources, selected references,
+cover text, layout or generation settings invalidates the prepared prompts.
+Preparation must be repeated before approval. Already approved candidates and
+retries use immutable copies of their inputs and are unaffected by later edits.
+
+Two composition modes are available:
+
+- **Generate full cover** lets the image model draw the entire cover, including
+  wording. Text accuracy, safe margins and series consistency need visual review.
+- **Series layout** generates only isolated colored artwork. A deterministic
+  renderer adds a soft pastel background and real typography using bundled,
+  licensed Lato fonts. Brand layout defaults control font, title/footer areas,
+  emphasized title line, outline and palette; a Book can override them. Exact
+  text and artwork bounds are checked against all four configured safe margins.
+  A preview uses the source drawing without an image-generation request.
+
+Cover details provide thumbnail and 100% views, saved references, exact prompt,
+requested settings, actual returned dimensions and export dimensions. Ready
+covers have PNG downloads; series covers also offer an SVG with editable text,
+embedded fonts and embedded artwork. Physical dimensions render at 300 DPI,
+using proportional fitting without cropping; this does not restore detail absent
+from the generated image. These are front-cover assets, not verified KDP
+full-wrap/bleed/spine files, and Canva compatibility is not claimed.
 
 ### 5.1.2 Brands
 
@@ -349,9 +385,10 @@ order:
 
 1. **Identity** — name and human-maintained cover description;
 2. **Cover identity** — ordered reference covers and the extracted cover style;
-3. **Print defaults** — cover size, unit and four safe margins, with a
+3. **Series layout** — default subtitle, footer, author, typography and palette;
+4. **Print defaults** — cover size, unit and four safe margins, with a
    schematic of the finished page;
-4. **Interior images** — the art-direction prompt used by the book-image
+5. **Interior images** — the art-direction prompt used by the book-image
    workflow.
 
 Saving a new profile keeps the editor open so reference uploads and style

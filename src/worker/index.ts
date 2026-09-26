@@ -6,6 +6,7 @@ import { processQueuedVectorizations } from '@/lib/vectorization-service';
 import { processQueuedCovers } from '@/lib/cover-generation-service';
 import { processQueuedExports } from '@/lib/exporter';
 import { processQueuedStyles } from '@/lib/operation-service';
+import { processQueuedCoverPreparations } from '@/lib/cover-workflow';
 import { ensureStorage } from '@/lib/storage';
 import { validateVectorizerConfiguration } from '@/lib/vectorizer';
 
@@ -15,6 +16,7 @@ let vectorizationInFlight: Promise<number> | null = null;
 let coverGenerationInFlight: Promise<number> | null = null;
 let exportInFlight: Promise<number> | null = null;
 let styleInFlight: Promise<number> | null = null;
+let coverPreparationInFlight: Promise<number> | null = null;
 
 process.on('SIGTERM', () => { stopping = true; });
 process.on('SIGINT', () => { stopping = true; });
@@ -53,6 +55,7 @@ export async function processQueueOnce() {
   // prompt preparation or image generation for the next subject.
   kickVectorizationWork();
   kickCoverGenerationWork();
+  if (!coverPreparationInFlight) coverPreparationInFlight = processQueuedCoverPreparations().catch((error) => { console.error('Cover preparation failed:', error); return 0; }).finally(() => { coverPreparationInFlight = null; });
   if (!exportInFlight) exportInFlight = processQueuedExports().catch((error) => { console.error('Export processing failed:', error); return 0; }).finally(() => { exportInFlight = null; });
   if (!styleInFlight) styleInFlight = processQueuedStyles().catch((error) => { console.error('Cover style processing failed:', error); return 0; }).finally(() => { styleInFlight = null; });
 

@@ -40,7 +40,7 @@ test('keeps the output contract in the system prompt', () => {
   assert.match(system, /exactly one valid JSON object/);
   assert.match(system, /"prompt"/);
   assert.match(user, /BEGIN EXTRACTED VISUAL STYLE PROFILE/);
-  assert.match(user, /Book title \(must be reproduced exactly\)/);
+  assert.match(user, /"titleLines":\["Easy Winter Coloring Book for Seniors"\]/);
   assert.match(user, /Cover subject: a pair of cozy winter boots/);
   assert.match(user, /8\.5 x 11 in, portrait/);
 });

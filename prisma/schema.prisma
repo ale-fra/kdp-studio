@@ -25,6 +25,8 @@ model KdpBook {
   coverPrompt        String?              @db.Text
   coverPromptGeneratedAt DateTime?
   coverPromptContext Json?
+  coverDesign        Json?
+  coverPreparationId String?
   coverSourceCandidateIds String[]            @default([])
   selectedCoverId    String?              @unique
   selectedCover      KdpCoverCandidate?   @relation("BookSelectedCover", fields: [selectedCoverId], references: [id], onDelete: SetNull)
@@ -94,6 +96,8 @@ model KdpBrand {
   safeMarginUnit    String               @default("cm")
   coverStylePrompt  String?              @db.Text
   coverStyleGeneratedAt DateTime?
+  coverDefaults     Json?
+  coverLayout       Json?
   createdAt         DateTime             @default(now())
   updatedAt         DateTime             @updatedAt
   books             KdpBook[]
@@ -382,6 +386,11 @@ model KdpCoverCandidate {
   sourceCandidate    KdpCandidate      @relation(fields: [sourceCandidateId], references: [id], onDelete: Restrict)
   sourceSubjectName  String
   promptUsed         String            @db.Text
+  inputSnapshot      Json?
+  outputMetadata     Json?
+  variantNumber      Int               @default(1)
+  artworkPath        String?
+  renderedSvgPath    String?
   status             String            @default("queued")
   outputPath         String?
   contentType        String?

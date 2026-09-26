@@ -1,12 +1,12 @@
 import sharp from 'sharp';
 import { prisma } from './prisma';
-import { activeBook, transaction, type Database } from './api';
+import { ApiError, activeBook, transaction, type Database } from './api';
 import { createAiProvider } from './ai/openai-oauth';
 import { Prisma } from '@prisma/client';
 import { buildCoverPromptContext, buildDeterministicCoverPrompt, type CoverPromptInput, type CoverReferenceImage } from './cover-prompt';
-import { readStorageObject } from './storage';
+import { coverStoragePath, readStorageObject, removeStorageObject } from './storage';
 import { candidateImageUrl } from './candidate-image';
-import { resolveBookImageModels, slugify } from './config';
+import { slugify } from './config';
 
 export const MAX_COVER_STYLE_REFERENCES = 6;
 
@@ -224,15 +224,7 @@ export async function generateBookCoverPrompt(bookId: string, input: GenerateBoo
   return { ...saved, coverPromptStale: false, brandName: book.brand.name, stylePrompt: book.brand.coverStylePrompt };
 }
 
-async function compileCoverPromptForBook(input: CoverPromptInput) {
-  try {
-    const prompt = (await createAiProvider().prepareCoverPrompt(input)).trim();
-    if (prompt) return prompt;
-  } catch {
-    // Fall through to the deterministic prompt so a chat failure still queues covers.
-  }
-  return buildDeterministicCoverPrompt(input);
-}
+
 
 export async function setCoverSources(bookId: string, candidateIds: unknown) {
   const book = await prisma.kdpBook.findUnique({ where: { id: bookId }, select: { id: true } });
@@ -260,130 +252,7 @@ export async function setCoverSources(bookId: string, candidateIds: unknown) {
   return { coverSourceCandidateIds };
 }
 
-export async function queueCoverGeneration(bookId: string, input: { coverBrief?: string | null }, db: Database = prisma) {
-  return transaction(db, async (db) => {
-  await activeBook(db, bookId, true);
-  const book = await db.kdpBook.findUnique({
-    where: { id: bookId },
-    select: {
-      id: true,
-      title: true,
-      brandOverride: true,
-      imageModels: true,
-      coverSourceCandidateIds: true,
-      brand: {
-        select: {
-          id: true,
-          name: true,
-          description: true,
-          coverStylePrompt: true,
-          coverWidth: true,
-          coverHeight: true,
-          coverUnit: true,
-          safeMarginTop: true,
-          safeMarginRight: true,
-          safeMarginBottom: true,
-          safeMarginLeft: true,
-          safeMarginUnit: true,
-        },
-      },
-    },
-  });
-  if (!book) throw new Error('Book not found.');
-  if (!book.brand) throw new Error('Select a Brand before generating covers.');
-  if (!book.brand.coverStylePrompt?.trim()) throw new Error('Generate the Brand cover style from its reference covers first.');
-  if (!book.coverSourceCandidateIds.length) throw new Error('Select at least one ready image on Review before generating covers.');
-
-  const sources = await db.kdpCandidate.findMany({
-    where: { id: { in: book.coverSourceCandidateIds }, subject: { bookId } },
-    select: {
-      id: true,
-      status: true,
-      normalizedPath: true,
-      subject: { select: { bookId: true, normalizedName: true } },
-    },
-  });
-  const sourceById = new Map(sources.map((source) => [source.id, source]));
-  const model = resolveBookImageModels(book.imageModels)[0];
-  const coverBrief = input.coverBrief?.trim() || null;
-  const sourceSubjectNames = book.coverSourceCandidateIds.map((id) => sourceById.get(id)?.subject.normalizedName || 'cover subject');
-  const coverCandidateIds: string[] = [];
-  let lastPrompt = '';
-
-  for (const sourceId of book.coverSourceCandidateIds) {
-    const source = sourceById.get(sourceId);
-    const sourceSubjectName = source?.subject.normalizedName || 'cover subject';
-    const promptInput: CoverPromptInput = {
-      brandName: book.brand.name,
-      brandDescription: book.brand.description,
-      bookOverride: book.brandOverride,
-      coverStylePrompt: book.brand.coverStylePrompt,
-      bookTitle: book.title,
-      coverSubject: sourceSubjectName,
-      coverBrief,
-      coverWidth: book.brand.coverWidth,
-      coverHeight: book.brand.coverHeight,
-      coverUnit: book.brand.coverUnit,
-      safeMarginTop: book.brand.safeMarginTop,
-      safeMarginRight: book.brand.safeMarginRight,
-      safeMarginBottom: book.brand.safeMarginBottom,
-      safeMarginLeft: book.brand.safeMarginLeft,
-      safeMarginUnit: book.brand.safeMarginUnit,
-    };
-    const promptUsed = await compileCoverPromptForBook(promptInput);
-    lastPrompt = promptUsed;
-    const missingDrawing = !source || !isReadyCoverSource({
-      status: source.status,
-      normalizedPath: source.normalizedPath,
-      subjectBookId: source.subject.bookId,
-    }, bookId);
-    const created = await db.kdpCoverCandidate.create({
-      data: {
-        bookId,
-        sourceCandidateId: sourceId,
-        sourceSubjectName,
-        promptUsed,
-        status: missingDrawing ? 'failed' : 'queued',
-        errorMessage: missingDrawing ? 'Source drawing is missing.' : null,
-        model,
-        availableAt: new Date(),
-      },
-      select: { id: true },
-    });
-    coverCandidateIds.push(created.id);
-  }
-
-  await db.kdpBook.update({
-    where: { id: bookId },
-    data: {
-      coverBrief,
-      coverPrompt: lastPrompt || null,
-      coverPromptGeneratedAt: new Date(),
-      coverPromptContext: buildCoverPromptContext({
-        brandId: book.brand.id,
-        title: book.title,
-        coverSubject: sourceSubjectNames.join(', '),
-        coverBrief,
-        coverStylePrompt: book.brand.coverStylePrompt,
-        coverWidth: book.brand.coverWidth,
-        coverHeight: book.brand.coverHeight,
-        coverUnit: book.brand.coverUnit,
-        safeMarginTop: book.brand.safeMarginTop,
-        safeMarginRight: book.brand.safeMarginRight,
-        safeMarginBottom: book.brand.safeMarginBottom,
-        safeMarginLeft: book.brand.safeMarginLeft,
-        safeMarginUnit: book.brand.safeMarginUnit,
-        bookOverride: book.brandOverride,
-        sourceCandidateIds: book.coverSourceCandidateIds,
-        sourceSubjectNames,
-      }) as Prisma.InputJsonValue,
-      lastActivityAt: new Date(),
-    },
-  });
-
-  return { coverCandidateIds };
-  });
-}
+export { queueApprovedCovers as queueCoverGeneration } from './cover-workflow';
 
 export async function selectBookCover(bookId: string, coverCandidateId: string | null) {
   const book = await prisma.kdpBook.findUnique({ where: { id: bookId }, select: { id: true } });
@@ -404,14 +273,14 @@ export async function selectBookCover(bookId: string, coverCandidateId: string |
 }
 
 export async function retryCoverCandidate(coverId: string, db: Database = prisma) {
-  const cover = await db.kdpCoverCandidate.findUnique({ where: { id: coverId }, select: { id: true, bookId: true, status: true, promptUsed: true, model: true } });
+  const cover = await db.kdpCoverCandidate.findUnique({ where: { id: coverId }, select: { id: true, bookId: true, status: true, promptUsed: true, model: true, inputSnapshot: true } });
   if (!cover) throw new Error('Cover not found.');
   await activeBook(db, cover.bookId, true);
   if (cover.status !== 'failed') throw new Error('Only a failed cover can be retried.');
   await db.kdpCoverCandidate.update({
     where: { id: coverId },
     data: {
-      status: 'queued',
+      status: cover.inputSnapshot ? 'queued_v2' : 'queued',
       errorMessage: null,
       availableAt: new Date(),
       lockedAt: null,
@@ -419,5 +288,32 @@ export async function retryCoverCandidate(coverId: string, db: Database = prisma
       workerId: null,
     },
   });
-  return { id: coverId, status: 'queued' };
+  return { id: coverId, status: cover.inputSnapshot ? 'queued_v2' : 'queued' };
+}
+
+export async function deleteCoverCandidate(coverId: string, db: Database = prisma) {
+  return transaction(db, async (tx) => {
+    const owner = await tx.kdpCoverCandidate.findUnique({ where: { id: coverId }, select: { bookId: true } });
+    if (!owner) throw new ApiError(404, 'COVER_NOT_FOUND', 'Cover not found.');
+    await activeBook(tx, owner.bookId, true);
+    // Serialize deletion with a worker claim or retry before inspecting the status.
+    await tx.$queryRaw`SELECT id FROM "kdp_image_studio"."KdpCoverCandidate" WHERE id = ${coverId} FOR UPDATE`;
+    const cover = await tx.kdpCoverCandidate.findUnique({ where: { id: coverId }, select: { bookId: true, status: true, outputPath: true, artworkPath: true, renderedSvgPath: true } });
+    if (!cover) throw new ApiError(404, 'COVER_NOT_FOUND', 'Cover not found.');
+    if (!['queued', 'queued_v2', 'succeeded', 'failed', 'cancelled'].includes(cover.status)) {
+      throw new ApiError(409, 'COVER_IN_PROGRESS', 'Wait for this cover to finish generating before deleting it.');
+    }
+    // Keep the record and selection available for retry if object storage is unavailable.
+    try {
+      if (cover.artworkPath) await removeStorageObject(cover.artworkPath);
+      if (cover.renderedSvgPath) await removeStorageObject(cover.renderedSvgPath);
+      await removeStorageObject(cover.outputPath || coverStoragePath(cover.bookId, coverId));
+    } catch {
+      throw new ApiError(502, 'COVER_DELETE_FAILED', 'The cover image could not be deleted. Please try again.');
+    }
+    // Foreign keys clear a selected cover and remove only this cover's attempts.
+    await tx.kdpCoverCandidate.delete({ where: { id: coverId } });
+    await tx.kdpBook.update({ where: { id: cover.bookId }, data: { lastActivityAt: new Date() } });
+    return { id: coverId, deleted: true };
+  });
 }

@@ -1,5 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { prisma } from './prisma';
+import { jsonValue } from './api';
+import { coverDefaultsSchema, coverLayoutSchema, type CoverLayout } from './cover-design';
 
 export const COVER_UNITS = ['in', 'cm', 'mm', 'px'] as const;
 export type CoverUnit = (typeof COVER_UNITS)[number];
@@ -16,6 +18,8 @@ export const DEFAULT_BRAND_COVER_SPEC = {
 };
 
 export type BrandInput = {
+  coverDefaults?: { subtitle: string; footer: string; author: string };
+  coverLayout?: CoverLayout;
   name: string;
   description?: string | null;
   artDirectorPrompt: string;
@@ -31,6 +35,8 @@ export type BrandInput = {
 };
 
 const brandPublicSelect = {
+  coverDefaults: true,
+  coverLayout: true,
   id: true,
   name: true,
   description: true,
@@ -89,6 +95,8 @@ export function normalizeBrandInput(input: BrandInput) {
   if (!artDirectorPrompt) throw new Error('Brand art direction is required.');
   return {
     name,
+    ...(input.coverDefaults !== undefined ? { coverDefaults: jsonValue(coverDefaultsSchema.parse(input.coverDefaults)) } : {}),
+    ...(input.coverLayout !== undefined ? { coverLayout: jsonValue(coverLayoutSchema.parse(input.coverLayout)) } : {}),
     description,
     artDirectorPrompt,
     coverWidth: finiteNumber(input.coverWidth, DEFAULT_BRAND_COVER_SPEC.coverWidth, 'Cover width'),
@@ -130,6 +138,8 @@ export async function updateBrand(brandId: string, input: Partial<BrandInput>) {
   if (!current) throw new Error('Brand not found.');
 
   const data = normalizeBrandInput({
+    ...(input.coverDefaults !== undefined ? { coverDefaults: input.coverDefaults } : {}),
+    ...(input.coverLayout !== undefined ? { coverLayout: input.coverLayout } : {}),
     name: input.name !== undefined ? input.name : current.name,
     description: input.description !== undefined ? input.description : current.description,
     artDirectorPrompt: input.artDirectorPrompt !== undefined ? input.artDirectorPrompt : current.artDirectorPrompt,

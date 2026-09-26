@@ -28,10 +28,14 @@ exports. Do not modify or reuse YYC Studio code or tables.
 - Reusable brand/author style profiles with optional book-specific overrides;
   Brand profiles also store ordered example covers, default cover format and
   safe-margin settings, and an extracted reusable cover style. The Book cover
-  page generates one color cover per selected Review image via `/images/edits`,
-  using Brand style, title, format and margins. The selected cover is the Home
-  thumbnail. Cover ZIP/PDF export, print-DPI composition and multi-model cover
-  variants remain deferred.
+  page prepares editable prompts and sends approved prompts with actual frozen
+  references and source drawings via `/images/edits`. Covers support independent
+  quality/resolution, both models, and 1–5 variants per model. A series mode adds
+  deterministic typography and a pastel background to isolated generated artwork,
+  with PNG and editable SVG downloads. The selected cover is the Home thumbnail.
+  Cover ZIP/PDF, full-wrap/bleed/spine production and verified Canva import remain
+  deferred. Do not label a front-cover render print-ready merely because it has
+  300 DPI metadata. New cover queues require the updated worker.
 - One final selection per subject; previous candidates remain available.
 - Partial, versioned exports are allowed at any time and never overwrite an
   earlier export. The publisher can export final selections only or all

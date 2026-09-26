@@ -186,6 +186,23 @@ The migrated UI uses section endpoints and the former full-book GET returns
 410. See [API contracts](api-contracts.md) and the local acceptance path before
 releasing. The verified release above describes the earlier production code.
 
+### Cover snapshot and series-layout release
+
+Apply `20260920150000_cover_design_snapshots`, regenerate Prisma, and include
+`assets/fonts/` with its license in the release. Reload web and worker together
+through the existing PM2 release flow. The migration only adds nullable JSON,
+artifact-path fields and a variant number; existing covers and selections remain.
+New cover requests use `queued_v2` and `running_v2`; older workers intentionally
+leave them untouched. A schema-only update does not activate the new UI or queue.
+No provider settings or credentials should be exposed to the browser.
+
+Before releasing, verify a multi-image edit request through the configured private
+bridge: selected references must precede the subject drawing and the requested
+model, cover quality and portrait size must be accepted. Returned image dimensions
+are recorded independently. Missing model/quality metadata must not be presented
+as proof that the upstream provider honored those settings. Full-wrap KDP PDF,
+bleed/spine calculation and Canva import remain outside this release.
+
 Forward only the private hostname to the web process:
 
 ```caddyfile

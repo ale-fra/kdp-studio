@@ -6,8 +6,18 @@ import { batchSchema } from './api-schemas';
 import { pagination } from './book-queries';
 import { imageResponse } from './image-response';
 import { setStorageBackendForTests, type StorageBackend } from './storage';
+import { DELETE as deleteCover } from '../app/api/cover-candidates/[id]/route';
 
 const request = (body: string) => new Request('http://test/api/books/book/batches', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body });
+
+test('cover deletion requires an explicit confirmation', async () => {
+  for (const body of ['{}', '{"confirm":false}', '{"confirm":"true"}', '{']) {
+    const response = await deleteCover(new Request('http://test/api/cover-candidates/cover', {
+      method: 'DELETE', headers: { 'Content-Type': 'application/json' }, body,
+    }), { params: Promise.resolve({ id: 'cover' }) });
+    assert.equal(response.status, 400);
+  }
+});
 
 test('malformed JSON and empty selections cannot become all-subject actions', async () => {
   let writes = 0;

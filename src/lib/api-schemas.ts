@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { coverDesignSchema, coverDefaultsSchema, coverLayoutSchema } from './cover-design';
 
 export const id = z.string().min(1).max(160);
 const text = z.string().max(200_000);
@@ -17,8 +18,9 @@ export const batchSchema = prepareSchema.extend({ name: z.string().trim().min(1)
 export const approveSchema = z.object({ revisions: z.array(z.object({ subjectId: id, revisionId: id }).strict()).min(1) }).strict();
 export const exportSchema = z.object({ profile: z.enum(['clean_line_art']).default('clean_line_art'), exportMode: z.enum(['finals', 'all']).default('finals'), pageSize: z.object({ width: z.number().positive(), height: z.number().positive(), unit: z.enum(['px', 'in', 'mm', 'cm']) }).strict().optional() }).strict();
 export const emptySchema = z.object({}).strict();
-export const coverSchema = z.object({ coverBrief: shortText.nullable().optional() }).strict();
+export const coverSchema = z.object({ preparationId: id, approved: z.literal(true), design: coverDesignSchema, prompts: z.array(z.object({ sourceCandidateId: id, prompt: z.string().min(1).max(30_000).refine((v) => Boolean(v.trim()), 'Enter a prompt.') }).strict()).min(1) }).strict();
+export const coverPreparationSchema = z.object({ design: coverDesignSchema, method: z.enum(['prepared', 'manual']).default('prepared') }).strict();
 export const improveSchema = z.object({ prompt: z.string().trim().min(1).max(20_000), imageModels: z.array(z.enum(['gpt-image-2', 'gpt-image-2.5-flare'])).min(1).max(2).optional() }).strict();
 const measurement = z.union([z.number(), z.string().max(30)]).nullable().optional();
 const unit = z.enum(['in', 'cm', 'mm', 'px']).nullable().optional();
-export const brandSchema = z.object({ name: z.string().trim().min(1).max(500), description: shortText.nullable().optional(), artDirectorPrompt: text.trim().min(1), coverWidth: measurement, coverHeight: measurement, coverUnit: unit, safeMarginTop: measurement, safeMarginRight: measurement, safeMarginBottom: measurement, safeMarginLeft: measurement, safeMarginUnit: unit, coverStylePrompt: text.nullable().optional() }).strict();
+export const brandSchema = z.object({ name: z.string().trim().min(1).max(500), description: shortText.nullable().optional(), artDirectorPrompt: text.trim().min(1), coverWidth: measurement, coverHeight: measurement, coverUnit: unit, safeMarginTop: measurement, safeMarginRight: measurement, safeMarginBottom: measurement, safeMarginLeft: measurement, safeMarginUnit: unit, coverStylePrompt: text.nullable().optional(), coverDefaults: coverDefaultsSchema.optional(), coverLayout: coverLayoutSchema.optional() }).strict();
