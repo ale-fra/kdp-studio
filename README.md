@@ -89,3 +89,9 @@ npm test
 env -u NODE_OPTIONS npm run build
 npm run db:deploy
 ```
+
+## License
+
+The KDP Image Variant Studio source code is licensed under the
+[Apache License, Version 2.0](LICENSE). The bundled Lato fonts are distributed
+under the [SIL Open Font License 1.1](assets/fonts/OFL.txt).
